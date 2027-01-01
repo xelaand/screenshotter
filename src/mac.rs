@@ -129,3 +129,8 @@ fn ns_window(w: &winit::window::Window) -> Option<*mut objc2::runtime::AnyObject
     let win: *mut AnyObject = unsafe { msg_send![h.ns_view.as_ptr() as *mut AnyObject, window] };
     (!win.is_null()).then_some(win)
 }
+
+/// Запись видео держится на системной записи в файл, а она появилась в macOS 15.
+pub fn video_supported() -> bool {
+    objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion >= 15
+}

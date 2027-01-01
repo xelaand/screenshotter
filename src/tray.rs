@@ -35,6 +35,14 @@ fn tooltip(recording: bool) -> String {
     }
 }
 
+/// Есть ли запись видео: на Windows всегда, на macOS с 15-й версии.
+fn has_video() -> bool {
+    #[cfg(target_os = "macos")]
+    return crate::mac::video_supported();
+    #[cfg(not(target_os = "macos"))]
+    cfg!(windows)
+}
+
 fn video_label(recording: bool) -> String {
     label(if recording { "Остановить запись" } else { "Записать видео" }, 'R')
 }
@@ -123,7 +131,7 @@ impl ApplicationHandler<Ev> for App {
             &CheckMenuItem::with_id("editor", "Без пометок — сразу в буфер", true, !config::flag("editor"), None),
             &PredefinedMenuItem::separator(),
         ]);
-        if cfg!(windows) {
+        if has_video() {
             let video = MenuItem::with_id("video", video_label(false), true, None);
             let _ = menu.append_items(&[
                 &video,
@@ -170,8 +178,8 @@ impl ApplicationHandler<Ev> for App {
             let mods = Some(Modifiers::CONTROL | Modifiers::ALT);
             let (shot, video) = (HotKey::new(mods, Code::KeyS), HotKey::new(mods, Code::KeyR));
             let _ = m.register(shot);
-            if cfg!(windows) {
-                let _ = m.register(video); // записи на других системах пока нет
+            if has_video() {
+                let _ = m.register(video);
             }
             let proxy = self.proxy.clone();
             GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {

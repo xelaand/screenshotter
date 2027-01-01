@@ -22,6 +22,8 @@
 	<string>11.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Screenshotter записывает звук с микрофона в видео, если включена галочка «Писать микрофон».</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

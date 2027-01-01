@@ -3153,6 +3153,7 @@ name = "screenshotter"
 version = "0.2.1"
 dependencies = [
  "arboard",
+ "block2 0.6.2",
  "chrono",
  "cpal",
  "dirs",
@@ -3160,6 +3161,10 @@ dependencies = [
  "global-hotkey",
  "image",
  "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-foundation 0.3.2",
+ "objc2-screen-capture-kit",
  "rfd",
  "tiny-skia 0.12.0",
  "tray-icon",

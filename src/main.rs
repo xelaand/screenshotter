@@ -6,6 +6,9 @@ mod mac;
 mod overlay;
 #[cfg(windows)]
 mod record;
+#[cfg(target_os = "macos")]
+#[path = "record_mac.rs"]
+mod record;
 mod tray;
 mod update;
 
@@ -28,11 +31,15 @@ fn main() {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn video() {
     // SHOT_TEST — самопроверка: пишем весь экран без вопросов.
     let target = if std::env::var("SHOT_TEST").is_ok() {
-        overlay::Target::Monitor(0, 0)
+        // SHOT_TEST_WIN=номер окна — пишем это окно
+        match std::env::var("SHOT_TEST_WIN").ok().and_then(|id| id.parse().ok()) {
+            Some(id) => overlay::Target::Window(id),
+            None => overlay::Target::Monitor(0, 0),
+        }
     } else {
         match overlay::run(true) {
             Ok(Some(t)) => t,
@@ -44,9 +51,13 @@ fn video() {
     match record::run(target, config::flag("mic"), config::flag("sys")) {
         Ok(path) => {
             eprintln!("сохранено: {}", path.display());
+            // показываем файл в папке
+            #[cfg(windows)]
             let _ = std::process::Command::new("explorer")
                 .arg(format!("/select,{}", path.display()))
                 .spawn();
+            #[cfg(target_os = "macos")]
+            let _ = std::process::Command::new("open").arg("-R").arg(&path).spawn();
         }
         Err(e) => {
             eprintln!("{e}");
@@ -58,5 +69,5 @@ fn video() {
     }
 }
 
-#[cfg(not(windows))]
-fn video() {} // TODO(mac): запись через ScreenCaptureKit
+#[cfg(not(any(windows, target_os = "macos")))]
+fn video() {}
