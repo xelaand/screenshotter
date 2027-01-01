@@ -17,8 +17,27 @@ use winit::{
 
 use crate::{config, update};
 
-const VIDEO_START: &str = "Записать видео\tCtrl+Alt+R";
-const VIDEO_STOP: &str = "Остановить запись\tCtrl+Alt+R";
+/// Подпись пункта меню с сочетанием Ctrl+Alt+клавиша, как его пишут в этой системе.
+fn label(text: &str, key: char) -> String {
+    if cfg!(target_os = "macos") {
+        format!("{text}  ⌃⌥{key}")
+    } else {
+        format!("{text}\tCtrl+Alt+{key}")
+    }
+}
+
+fn tooltip(recording: bool) -> String {
+    let keys = |k| if cfg!(target_os = "macos") { format!("⌃⌥{k}") } else { format!("Ctrl+Alt+{k}") };
+    if recording {
+        format!("Идёт запись — {}, чтобы остановить", keys('R'))
+    } else {
+        format!("Скриншот — клик или {}", keys('S'))
+    }
+}
+
+fn video_label(recording: bool) -> String {
+    label(if recording { "Остановить запись" } else { "Записать видео" }, 'R')
+}
 
 enum Ev {
     Shot,
@@ -79,15 +98,15 @@ impl App {
     fn set_recording(&mut self, on: bool) {
         self.video_running = on;
         if let Some(t) = &self.tray {
+            // на macOS обычный значок шаблонный, а красный при записи — нет
+            #[cfg(target_os = "macos")]
+            let _ = if on { t.set_icon(Some(icon(on))) } else { t.set_icon_templated(Some(icon(on))) };
+            #[cfg(not(target_os = "macos"))]
             let _ = t.set_icon(Some(icon(on)));
-            let _ = t.set_tooltip(Some(if on {
-                "Идёт запись — Ctrl+Alt+R, чтобы остановить"
-            } else {
-                "Скриншот — клик или Ctrl+Alt+S"
-            }));
+            let _ = t.set_tooltip(Some(tooltip(on)));
         }
         if let Some(i) = &self.video_item {
-            i.set_text(if on { VIDEO_STOP } else { VIDEO_START });
+            i.set_text(video_label(on));
         }
     }
 }
@@ -99,13 +118,13 @@ impl ApplicationHandler<Ev> for App {
         }
         let menu = Menu::new();
         let _ = menu.append_items(&[
-            &MenuItem::with_id("shot", "Скриншот\tCtrl+Alt+S", true, None),
+            &MenuItem::with_id("shot", label("Скриншот", 'S'), true, None),
             // настройка хранится как «редактор включён», поэтому галочка — её отрицание
             &CheckMenuItem::with_id("editor", "Без пометок — сразу в буфер", true, !config::flag("editor"), None),
             &PredefinedMenuItem::separator(),
         ]);
         if cfg!(windows) {
-            let video = MenuItem::with_id("video", VIDEO_START, true, None);
+            let video = MenuItem::with_id("video", video_label(false), true, None);
             let _ = menu.append_items(&[
                 &video,
                 &CheckMenuItem::with_id("mic", "Писать микрофон", true, config::flag("mic"), None),
@@ -120,13 +139,15 @@ impl ApplicationHandler<Ev> for App {
             &PredefinedMenuItem::separator(),
             &MenuItem::with_id("quit", "Выход", true, None),
         ]);
-        self.tray = TrayIconBuilder::new()
+        let builder = TrayIconBuilder::new()
             .with_menu(Box::new(menu.clone()))
             .with_menu_on_left_click(false)
-            .with_tooltip("Скриншот — клик или Ctrl+Alt+S")
-            .with_icon(icon(false))
-            .build()
-            .ok();
+            .with_tooltip(tooltip(false));
+        #[cfg(target_os = "macos")]
+        let builder = builder.with_icon_templated(icon(false));
+        #[cfg(not(target_os = "macos"))]
+        let builder = builder.with_icon(icon(false));
+        self.tray = builder.build().ok();
 
         self.menu = Some(menu);
 
@@ -247,7 +268,14 @@ impl ApplicationHandler<Ev> for App {
 }
 
 pub fn run() {
-    let el = EventLoop::<Ev>::with_user_event().build().unwrap();
+    let mut builder = EventLoop::<Ev>::with_user_event();
+    #[cfg(target_os = "macos")]
+    {
+        // живём только в строке меню: без значка в Dock и своего меню сверху
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        builder.with_activation_policy(ActivationPolicy::Accessory);
+    }
+    let el = builder.build().unwrap();
     el.set_control_flow(ControlFlow::Wait);
 
     let p = el.create_proxy();
@@ -280,22 +308,66 @@ pub fn run() {
     let _ = el.run_app(&mut app);
 }
 
+/// В строке меню macOS значок шаблонный: система сама красит его под светлую и тёмную тему.
+const TEMPLATE: bool = cfg!(target_os = "macos");
+
 /// Значок рисуем кодом, чтобы не таскать файл: красный круг в белом кольце,
-/// во время записи — сплошной красный.
-fn icon(recording: bool) -> Icon {
+/// во время записи — сплошной красный. Шаблонный — тот же рисунок чёрным.
+fn icon_px(recording: bool, template: bool) -> Vec<u8> {
     const N: i32 = 32;
     const RED: [u8; 4] = [230, 30, 30, 255];
+    const NONE: [u8; 4] = [0, 0, 0, 0];
+    let (dot, ring) = if template {
+        ([0, 0, 0, 255], [0, 0, 0, 255])
+    } else if recording {
+        (RED, RED)
+    } else {
+        (RED, [255, 255, 255, 255])
+    };
     let mut px = Vec::with_capacity((N * N * 4) as usize);
     for y in 0..N {
         for x in 0..N {
             let d = (((x - N / 2).pow(2) + (y - N / 2).pow(2)) as f32).sqrt();
             px.extend_from_slice(&match d {
-                d if d < 8.0 => RED,
-                d if d < 11.0 && !recording => [0, 0, 0, 0],
-                d if d < 15.0 => if recording { RED } else { [255, 255, 255, 255] },
-                _ => [0, 0, 0, 0],
+                d if d < 8.0 => dot,
+                d if d < 11.0 && !recording => NONE,
+                d if d < 15.0 => ring,
+                _ => NONE,
             });
         }
     }
-    Icon::from_rgba(px, N as u32, N as u32).unwrap()
+    px
+}
+
+fn icon(recording: bool) -> Icon {
+    Icon::from_rgba(icon_px(recording, TEMPLATE && !recording), 32, 32).unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn label_per_platform() {
+        let l = label("Скриншот", 'S');
+        if cfg!(target_os = "macos") {
+            assert_eq!(l, "Скриншот  ⌃⌥S");
+        } else {
+            assert_eq!(l, "Скриншот\tCtrl+Alt+S");
+        }
+    }
+
+    #[test]
+    fn template_icon_is_black_with_alpha() {
+        let px = icon_px(false, true);
+        assert_eq!(px.len(), 32 * 32 * 4);
+        assert!(px.chunks(4).all(|p| p[..3] == [0, 0, 0]));
+        assert!(px.chunks(4).any(|p| p[3] == 255) && px.chunks(4).any(|p| p[3] == 0));
+    }
+
+    #[test]
+    fn recording_icon_is_red() {
+        let px = icon_px(true, false);
+        assert_eq!(&px[(16 * 32 + 16) * 4..][..4], &[230, 30, 30, 255]);
+    }
 }

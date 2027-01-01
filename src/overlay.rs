@@ -79,6 +79,7 @@ pub fn run(pick: bool) -> Result<Option<Target>, Box<dyn Error>> {
     let vb = vb.with_fullscreen(true);
     let opts = eframe::NativeOptions {
         viewport: vb,
+        event_loop_builder: no_dock(),
         ..Default::default()
     };
     eframe::run_native(
@@ -87,6 +88,17 @@ pub fn run(pick: bool) -> Result<Option<Target>, Box<dyn Error>> {
         Box::new(move |cc| Ok(Box::new(Overlay::new(cc, shot, pick2)))),
     )?;
     Ok(picked.lock().unwrap().take())
+}
+
+/// На macOS окна программы не должны заводить ей значок в Dock.
+fn no_dock() -> Option<eframe::EventLoopBuilderHook> {
+    #[cfg(target_os = "macos")]
+    return Some(Box::new(|b| {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        b.with_activation_policy(ActivationPolicy::Accessory);
+    }));
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 #[cfg(windows)]
@@ -596,7 +608,8 @@ pub fn toast(text: String) -> Result<(), Box<dyn Error>> {
         .with_resizable(false)
         .with_inner_size(SIZE);
     if let Ok(m) = xcap::Monitor::from_point(cx, cy) {
-        let s = m.scale_factor()?;
+        // xcap на macOS отдаёт экран уже в логических точках, на Windows — в пикселях
+        let s = if cfg!(target_os = "macos") { 1.0 } else { m.scale_factor()? };
         let (x, y, w, h) = (m.x()? as f32, m.y()? as f32, m.width()? as f32, m.height()? as f32);
         vb = vb.with_position([(x + w / 2.0) / s - SIZE[0] / 2.0, (y + h) / s - SIZE[1] - 90.0]);
     }
@@ -624,6 +637,7 @@ pub fn toast(text: String) -> Result<(), Box<dyn Error>> {
         "screenshotter",
         eframe::NativeOptions {
             viewport: vb,
+            event_loop_builder: no_dock(),
             ..Default::default()
         },
         Box::new(move |_| Ok(Box::new(Toast(std::time::Instant::now(), text)))),
