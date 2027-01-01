@@ -94,9 +94,14 @@ fn cursor_pos() -> (i32, i32) {
     (p.x, p.y)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn cursor_pos() -> (i32, i32) {
-    (0, 0) // TODO(mac): позиция курсора, пока берём основной экран
+    crate::mac::cursor_pos()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn cursor_pos() -> (i32, i32) {
+    (0, 0)
 }
 
 struct Shot {
@@ -523,7 +528,7 @@ impl eframe::App for Overlay {
                     im.height() as u32,
                     image::ColorType::Rgba8,
                 );
-                eprintln!("экран {:?} k={k} окон {}", screen, self.wins.len());
+                eprintln!("экран {:?} mon {:?} k={k} окон {}", screen, self.mon_pos, self.wins.len());
                 if let Phase::Edit(sel) = self.phase {
                     done = Some(sel);
                 }

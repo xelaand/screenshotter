@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
+#[cfg(target_os = "macos")]
+mod mac;
 mod overlay;
 #[cfg(windows)]
 mod record;
