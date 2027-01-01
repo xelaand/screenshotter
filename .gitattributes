@@ -1,0 +1,2 @@
+# cargo всегда пишет Cargo.lock с LF
+Cargo.lock text eol=lf

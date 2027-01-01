@@ -1,0 +1,54 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod config;
+mod overlay;
+#[cfg(windows)]
+mod record;
+mod tray;
+
+// Без аргументов — значок в трее. Трей запускает сам себя с аргументом:
+// `capture` — один снимок с редактором, `video` — выбор цели и запись до закрытия stdin.
+fn main() {
+    match std::env::args().nth(1).as_deref() {
+        Some("capture") => {
+            if let Err(e) = overlay::run(false) {
+                eprintln!("{e}");
+            }
+        }
+        Some("video") => video(),
+        _ => tray::run(),
+    }
+}
+
+#[cfg(windows)]
+fn video() {
+    // SHOT_TEST — самопроверка: пишем весь экран без вопросов.
+    let target = if std::env::var("SHOT_TEST").is_ok() {
+        overlay::Target::Monitor(0, 0)
+    } else {
+        match overlay::run(true) {
+            Ok(Some(t)) => t,
+            _ => return,
+        }
+    };
+    // даём оверлею исчезнуть с экрана
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    match record::run(target, config::flag("mic"), config::flag("sys")) {
+        Ok(path) => {
+            eprintln!("сохранено: {}", path.display());
+            let _ = std::process::Command::new("explorer")
+                .arg(format!("/select,{}", path.display()))
+                .spawn();
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            rfd::MessageDialog::new()
+                .set_title("Видео не записано")
+                .set_description(e.to_string())
+                .show();
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn video() {} // TODO(mac): запись через ScreenCaptureKit
