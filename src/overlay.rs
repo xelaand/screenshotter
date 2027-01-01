@@ -46,6 +46,7 @@ struct Overlay {
     marks: Vec<Mark>,
     frame_no: u32,
     test: Option<String>, // SHOT_TEST=файл: самопроверка без участия человека
+    finished: bool, // снимок уже сохранён, окно закрывается
 }
 
 /// Что записывать на видео: окно (его id) или экран (его левый верхний угол).
@@ -79,7 +80,7 @@ pub fn run(pick: bool) -> Result<Option<Target>, Box<dyn Error>> {
     let vb = vb.with_fullscreen(true);
     let opts = eframe::NativeOptions {
         viewport: vb,
-        event_loop_builder: no_dock(),
+        event_loop_builder: no_dock(true),
         ..Default::default()
     };
     eframe::run_native(
@@ -91,11 +92,14 @@ pub fn run(pick: bool) -> Result<Option<Target>, Box<dyn Error>> {
 }
 
 /// На macOS окна программы не должны заводить ей значок в Dock.
-fn no_dock() -> Option<eframe::EventLoopBuilderHook> {
+/// `activate` — становиться ли активной программой при запуске.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+fn no_dock(activate: bool) -> Option<eframe::EventLoopBuilderHook> {
     #[cfg(target_os = "macos")]
-    return Some(Box::new(|b| {
+    return Some(Box::new(move |b| {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
-        b.with_activation_policy(ActivationPolicy::Accessory);
+        b.with_activation_policy(ActivationPolicy::Accessory)
+            .with_activate_ignoring_other_apps(activate);
     }));
     #[cfg(not(target_os = "macos"))]
     None
@@ -132,7 +136,7 @@ fn cursor_pos() -> (i32, i32) {
 struct Shot {
     img: image::RgbaImage,
     mon_pos: (i32, i32),
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg(target_os = "macos")]
     mon_size: [f32; 2], // в тех же единицах, что mon_pos
     wins: Vec<(Rect, u32)>,
 }
@@ -156,10 +160,18 @@ fn grab() -> Result<Shot, Box<dyn Error>> {
         1.0
     };
     let bounds = Rect::from_min_size(Pos2::ZERO, vec2(img.width() as f32, img.height() as f32));
+    #[cfg(target_os = "macos")]
+    let normal = crate::mac::app_windows();
     let wins = xcap::Window::all()
         .unwrap_or_default()
         .iter()
         .filter(|w| !w.is_minimized().unwrap_or(true))
+        .filter(|_w| {
+            #[cfg(target_os = "macos")]
+            return _w.id().is_ok_and(|id| normal.contains(&id));
+            #[cfg(not(target_os = "macos"))]
+            true
+        })
         .filter(|w| !w.title().unwrap_or_default().is_empty())
         .filter_map(|w| {
             let min = pos2((w.x().ok()? - mx) as f32, (w.y().ok()? - my) as f32) * k;
@@ -171,6 +183,7 @@ fn grab() -> Result<Shot, Box<dyn Error>> {
     Ok(Shot {
         img,
         mon_pos: (mx, my),
+        #[cfg(target_os = "macos")]
         mon_size: [mon.width()? as f32, mon.height()? as f32],
         wins,
     })
@@ -208,6 +221,7 @@ impl Overlay {
             marks: Vec::new(),
             frame_no: 0,
             test: std::env::var("SHOT_TEST").ok(),
+            finished: false,
         }
     }
 
@@ -511,7 +525,7 @@ impl eframe::App for Overlay {
                                 ui.selectable_value(&mut self.tool, Tool::Frame, "Рамка");
                                 ui.selectable_value(&mut self.tool, Tool::Fill, "Закрасить");
                                 ui.separator();
-                                if ui.button("Отменить").on_hover_text("Ctrl+Z").clicked() {
+                                if ui.button("Отменить").on_hover_text(if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }).clicked() {
                                     self.marks.pop();
                                 }
                                 ui.separator();
@@ -531,7 +545,7 @@ impl eframe::App for Overlay {
         }
 
         // Самопроверка: выделяем область, ставим пометки, сохраняем вид оверлея и результат.
-        if let Some(path) = self.test.clone() {
+        if let Some(path) = self.test.clone().filter(|_| !self.finished) {
             ctx.request_repaint();
             if self.frame_no == 20 {
                 let sel = Rect::from_min_size(pos2(200.0, 150.0), vec2(600.0, 320.0));
@@ -544,7 +558,8 @@ impl eframe::App for Overlay {
                     self.marks.push(Mark { tool, a, b });
                 }
             }
-            if self.frame_no == 30 {
+            // просим на каждом кадре, пока не придёт: запрос теряется, если кадр не нарисовался
+            if self.frame_no >= 30 {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
             }
             let shot = ctx.input(|i| {
@@ -561,14 +576,21 @@ impl eframe::App for Overlay {
                     im.height() as u32,
                     image::ColorType::Rgba8,
                 );
-                eprintln!("экран {:?} mon {:?} k={k} окон {}", screen, self.mon_pos, self.wins.len());
+                eprintln!(
+                    "экран {:?} mon {:?} k={k} окон {} верхнее {:?}",
+                    screen,
+                    self.mon_pos,
+                    self.wins.len(),
+                    self.wins.first().map(|w| w.0)
+                );
                 if let Phase::Edit(sel) = self.phase {
                     done = Some(sel);
                 }
             }
         }
 
-        if let Some(sel) = done {
+        if let Some(sel) = done.filter(|_| !self.finished) {
+            self.finished = true;
             // Сначала прячем оверлей, потом пишем файл — так отклик мгновенный.
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             match self.finish(sel, k) {
@@ -637,7 +659,7 @@ pub fn toast(text: String) -> Result<(), Box<dyn Error>> {
         "screenshotter",
         eframe::NativeOptions {
             viewport: vb,
-            event_loop_builder: no_dock(),
+            event_loop_builder: no_dock(false), // не отбираем клавиатуру у чужого окна
             ..Default::default()
         },
         Box::new(move |_| Ok(Box::new(Toast(std::time::Instant::now(), text)))),

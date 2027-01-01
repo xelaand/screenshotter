@@ -1,5 +1,5 @@
-# Тег вида v0.1.0 -> сборка под Windows и macOS и релиз:
-# установщик и отдельный exe для Windows, zip с Screenshotter.app для macOS.
+# Тег вида v0.1.0 -> релиз с установщиком и отдельным exe для Windows,
+# затем к нему добавляется zip с Screenshotter.app для macOS.
 name: release
 
 on:
@@ -44,7 +44,30 @@ jobs:
             dist/screenshotter-setup.exe
             target/release/screenshotter.exe
 
+  # Релиз создаётся из файлов Windows: от них зависит обновление из меню программы.
+  release:
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: out
+
+      - name: Релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # имена файлов не менять: по ним программа скачивает обновление
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            out/dist/screenshotter-setup.exe \
+            out/target/release/screenshotter.exe \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --generate-notes
+
+  # Сборка для macOS добавляется к готовому релизу; если она упадёт, релиз Windows останется.
   macos:
+    needs: release
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,28 +79,7 @@ jobs:
           # ditto, а не zip: сохраняет подпись и права на запуск
           ditto -c -k --keepParent dist/Screenshotter.app dist/Screenshotter-macos.zip
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos
-          if-no-files-found: error
-          path: dist/Screenshotter-macos.zip
-
-  release:
-    needs: [windows, macos]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: out
-
-      - name: Релиз
+      - name: Файл в релиз
         env:
           GH_TOKEN: ${{ github.token }}
-        # имена файлов Windows не менять: по ним программа скачивает обновление
-        run: |
-          gh release create "$GITHUB_REF_NAME" \
-            out/windows/dist/screenshotter-setup.exe \
-            out/windows/target/release/screenshotter.exe \
-            out/macos/Screenshotter-macos.zip \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "$GITHUB_REF_NAME" --generate-notes
+        run: gh release upload "$GITHUB_REF_NAME" dist/Screenshotter-macos.zip

@@ -170,7 +170,9 @@ impl ApplicationHandler<Ev> for App {
             let mods = Some(Modifiers::CONTROL | Modifiers::ALT);
             let (shot, video) = (HotKey::new(mods, Code::KeyS), HotKey::new(mods, Code::KeyR));
             let _ = m.register(shot);
-            let _ = m.register(video);
+            if cfg!(windows) {
+                let _ = m.register(video); // записи на других системах пока нет
+            }
             let proxy = self.proxy.clone();
             GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
                 if e.state == HotKeyState::Pressed {
@@ -273,7 +275,9 @@ pub fn run() {
     {
         // живём только в строке меню: без значка в Dock и своего меню сверху
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
-        builder.with_activation_policy(ActivationPolicy::Accessory);
+        builder
+            .with_activation_policy(ActivationPolicy::Accessory)
+            .with_activate_ignoring_other_apps(false);
     }
     let el = builder.build().unwrap();
     el.set_control_flow(ControlFlow::Wait);

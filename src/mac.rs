@@ -16,9 +16,46 @@ unsafe extern "C" {
     fn CGRequestScreenCaptureAccess() -> bool;
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    static kCGWindowLayer: *const c_void;
+    static kCGWindowNumber: *const c_void;
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *const c_void;
+}
+
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(obj: *const c_void);
+    fn CFArrayGetCount(arr: *const c_void) -> isize;
+    fn CFArrayGetValueAtIndex(arr: *const c_void, i: isize) -> *const c_void;
+    fn CFDictionaryGetValue(dict: *const c_void, key: *const c_void) -> *const c_void;
+    fn CFNumberGetValue(num: *const c_void, kind: isize, out: *mut c_void) -> bool;
+}
+
+/// Номера обычных окон программ. Система числит окнами ещё и строку меню, Dock
+/// (во весь экран) и значки в строке меню — у них слой не нулевой, их отсеиваем.
+pub fn app_windows() -> std::collections::HashSet<u32> {
+    const ON_SCREEN_ONLY: u32 = 1;
+    const SINT64: isize = 4; // kCFNumberSInt64Type
+    let mut ids = std::collections::HashSet::new();
+    unsafe {
+        let list = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY, 0);
+        if list.is_null() {
+            return ids;
+        }
+        let num = |dict, key| {
+            let (v, mut out) = (CFDictionaryGetValue(dict, key), 0i64);
+            (!v.is_null() && CFNumberGetValue(v, SINT64, (&raw mut out).cast())).then_some(out)
+        };
+        for i in 0..CFArrayGetCount(list) {
+            let dict = CFArrayGetValueAtIndex(list, i);
+            if let (Some(0), Some(id)) = (num(dict, kCGWindowLayer), num(dict, kCGWindowNumber)) {
+                ids.insert(id as u32);
+            }
+        }
+        CFRelease(list);
+    }
+    ids
 }
 
 /// Курсор в логических точках: начало в левом верхнем углу основного экрана,
@@ -40,20 +77,13 @@ pub fn cursor_pos() -> (i32, i32) {
 /// с анимацией и не закрывает полосу с вырезом камеры.
 pub fn raise_overlay(w: &winit::window::Window) {
     use objc2::{msg_send, runtime::AnyObject};
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     const SCREEN_SAVER_LEVEL: isize = 1000; // NSScreenSaverWindowLevel
     // во всех Space | не ездит при их смене | можно поверх чужого полноэкранного окна
     const BEHAVIOR: usize = 1 << 0 | 1 << 4 | 1 << 8;
 
-    let Ok(handle) = w.window_handle() else { return };
-    let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
+    let Some(win) = ns_window(w) else { return };
     unsafe {
-        let view = h.ns_view.as_ptr() as *mut AnyObject;
-        let win: *mut AnyObject = msg_send![view, window];
-        if win.is_null() {
-            return;
-        }
         let _: () = msg_send![win, setLevel: SCREEN_SAVER_LEVEL];
         let _: () = msg_send![win, setCollectionBehavior: BEHAVIOR];
         let _: () = msg_send![win, setHasShadow: false];
@@ -89,4 +119,13 @@ pub fn ask_screen_access() {
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
             .spawn();
     }
+}
+
+fn ns_window(w: &winit::window::Window) -> Option<*mut objc2::runtime::AnyObject> {
+    use objc2::{msg_send, runtime::AnyObject};
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = w.window_handle().ok()?;
+    let RawWindowHandle::AppKit(h) = handle.as_raw() else { return None };
+    let win: *mut AnyObject = unsafe { msg_send![h.ns_view.as_ptr() as *mut AnyObject, window] };
+    (!win.is_null()).then_some(win)
 }
