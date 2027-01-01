@@ -529,6 +529,7 @@ impl eframe::App for Overlay {
                     // правый клик — выделить заново
                     self.marks.clear();
                     self.phase = Phase::Select;
+                    self.shape = None;
                 }
 
                 // Панель: под выделением, если не влезает — над ним, иначе внутри.
@@ -697,14 +698,18 @@ pub fn toast(text: String) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Делает прозрачным всё, что прозрачно в `shape`. Форма другого размера
+/// Делает прозрачным всё, что лежит за пределами окна в `shape`. Форма другого размера
 /// (окно частично за краем экрана) не применяется.
 fn cut_shape(out: &mut image::RgbaImage, shape: &image::RgbaImage) {
     if out.dimensions() != shape.dimensions() {
         return;
     }
+    // Система отдаёт окно вместе с его тенью: в углах она слабая, но не нулевая.
+    // Поэтому режем по порогу, а не переносим прозрачность как есть.
     for (o, s) in out.pixels_mut().zip(shape.pixels()) {
-        o.0[3] = o.0[3].min(s.0[3]);
+        if s.0[3] < 128 {
+            o.0[3] = 0;
+        }
     }
 }
 
@@ -721,6 +726,17 @@ mod tests {
         cut_shape(&mut out, &shape);
         assert_eq!(out.get_pixel(0, 0).0, [10, 20, 30, 0]);
         assert_eq!(out.get_pixel(1, 0).0, [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn cut_shape_treats_faint_shadow_as_outside_and_translucent_body_as_inside() {
+        let mut out = RgbaImage::from_pixel(2, 1, Rgba([10, 20, 30, 255]));
+        let mut shape = RgbaImage::new(2, 1);
+        shape.put_pixel(0, 0, Rgba([0, 0, 0, 33])); // тень окна в углу
+        shape.put_pixel(1, 0, Rgba([0, 0, 0, 200])); // полупрозрачное окно
+        cut_shape(&mut out, &shape);
+        assert_eq!(out.get_pixel(0, 0).0[3], 0);
+        assert_eq!(out.get_pixel(1, 0).0[3], 255);
     }
 
     #[test]
