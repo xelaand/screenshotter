@@ -93,7 +93,12 @@ impl ApplicationHandler<Ev> for App {
             return;
         }
         let menu = Menu::new();
-        let _ = menu.append(&MenuItem::with_id("shot", "Скриншот\tCtrl+Alt+S", true, None));
+        let _ = menu.append_items(&[
+            &MenuItem::with_id("shot", "Скриншот\tCtrl+Alt+S", true, None),
+            // настройка хранится как «редактор включён», поэтому галочка — её отрицание
+            &CheckMenuItem::with_id("editor", "Без пометок — сразу в буфер", true, !config::flag("editor"), None),
+            &PredefinedMenuItem::separator(),
+        ]);
         if cfg!(windows) {
             let video = MenuItem::with_id("video", VIDEO_START, true, None);
             let _ = menu.append_items(&[
@@ -154,7 +159,7 @@ impl ApplicationHandler<Ev> for App {
                     self.video();
                 }
                 // галочку меню переключает само; запоминаем новое значение
-                "mic" | "sys" => config::set_flag(&id, !config::flag(&id)),
+                "mic" | "sys" | "editor" => config::set_flag(&id, !config::flag(&id)),
                 "open" => {
                     let dir = config::folder();
                     let _ = std::fs::create_dir_all(&dir);

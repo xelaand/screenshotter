@@ -7,7 +7,8 @@ mod record;
 mod tray;
 
 // Без аргументов — значок в трее. Трей запускает сам себя с аргументом:
-// `capture` — один снимок с редактором, `video` — выбор цели и запись до закрытия stdin.
+// `capture` — один снимок, `video` — выбор цели и запись до закрытия stdin,
+// `toast` — короткое оповещение.
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("capture") => {
@@ -16,6 +17,9 @@ fn main() {
             }
         }
         Some("video") => video(),
+        Some("toast") => {
+            let _ = overlay::toast("Скопировано в буфер");
+        }
         _ => tray::run(),
     }
 }

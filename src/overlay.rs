@@ -39,6 +39,7 @@ struct Overlay {
     mon_pos: (i32, i32),
     wins: Vec<(Rect, u32)>, // окна (рамка в пикселях снимка, id), верхние первыми
     pick: Option<Arc<Mutex<Option<Target>>>>, // режим выбора цели для видео
+    quick: bool, // без пометок: выделил — и сразу в буфер
     phase: Phase,
     drag: Option<Pos2>,
     tool: Tool,
@@ -167,6 +168,7 @@ impl Overlay {
             mon_pos,
             wins,
             pick,
+            quick: !config::flag("editor"),
             phase: Phase::Select,
             drag: None,
             tool: Tool::Arrow,
@@ -399,6 +401,11 @@ impl eframe::App for Overlay {
                     } else if enter {
                         self.phase = Phase::Edit(screen);
                     }
+                    if self.quick {
+                        if let Phase::Edit(sel) = self.phase {
+                            done = Some(sel);
+                        }
+                    }
                 }
 
                 let hint = if self.pick.is_some() {
@@ -527,7 +534,14 @@ impl eframe::App for Overlay {
             // Сначала прячем оверлей, потом пишем файл — так отклик мгновенный.
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             match self.finish(sel, k) {
-                Ok(p) => eprintln!("сохранено: {}", p.display()),
+                Ok(p) => {
+                    eprintln!("сохранено: {}", p.display());
+                    if self.quick && self.test.is_none() {
+                        // оповещение — отдельным процессом: этот сейчас закроется
+                        let _ = std::env::current_exe()
+                            .and_then(|exe| std::process::Command::new(exe).arg("toast").spawn());
+                    }
+                }
                 Err(e) => {
                     rfd::MessageDialog::new()
                         .set_title("Скриншот не сохранён")
@@ -541,4 +555,50 @@ impl eframe::App for Overlay {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
+}
+
+/// Короткое оповещение внизу экрана: показывается секунду и исчезает само.
+pub fn toast(text: &'static str) -> Result<(), Box<dyn Error>> {
+    const SIZE: [f32; 2] = [260.0, 44.0];
+    let (cx, cy) = cursor_pos();
+    let mut vb = egui::ViewportBuilder::default()
+        .with_decorations(false)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_active(false) // не отбираем фокус у окна, в котором человек работает
+        .with_resizable(false)
+        .with_inner_size(SIZE);
+    if let Ok(m) = xcap::Monitor::from_point(cx, cy) {
+        let s = m.scale_factor()?;
+        let (x, y, w, h) = (m.x()? as f32, m.y()? as f32, m.width()? as f32, m.height()? as f32);
+        vb = vb.with_position([(x + w / 2.0) / s - SIZE[0] / 2.0, (y + h) / s - SIZE[1] - 90.0]);
+    }
+
+    struct Toast(std::time::Instant, &'static str);
+    impl eframe::App for Toast {
+        fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+            let rect = ui.ctx().content_rect();
+            ui.painter().rect_filled(rect, 0, Color32::from_rgb(32, 32, 32));
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                self.1,
+                egui::FontId::proportional(16.0),
+                Color32::WHITE,
+            );
+            if self.0.elapsed().as_millis() > 1200 {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+    eframe::run_native(
+        "screenshoter",
+        eframe::NativeOptions {
+            viewport: vb,
+            ..Default::default()
+        },
+        Box::new(move |_| Ok(Box::new(Toast(std::time::Instant::now(), text)))),
+    )?;
+    Ok(())
 }
