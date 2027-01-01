@@ -26,3 +26,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Wind
 opt-level = "s"
 lto = true
 strip = true
+
+[build-dependencies]
+winresource = "0.1.34"

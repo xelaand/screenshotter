@@ -5,6 +5,7 @@ mod overlay;
 #[cfg(windows)]
 mod record;
 mod tray;
+mod update;
 
 // Без аргументов — значок в трее. Трей запускает сам себя с аргументом:
 // `capture` — один снимок, `video` — выбор цели и запись до закрытия stdin,
@@ -18,7 +19,8 @@ fn main() {
         }
         Some("video") => video(),
         Some("toast") => {
-            let _ = overlay::toast("Скопировано в буфер");
+            let text = std::env::args().nth(2);
+            let _ = overlay::toast(text.unwrap_or_else(|| "Скопировано в буфер".into()));
         }
         _ => tray::run(),
     }

@@ -15,7 +15,7 @@ use winit::{
     window::WindowId,
 };
 
-use crate::config;
+use crate::{config, update};
 
 const VIDEO_START: &str = "Записать видео\tCtrl+Alt+R";
 const VIDEO_STOP: &str = "Остановить запись\tCtrl+Alt+R";
@@ -24,6 +24,9 @@ enum Ev {
     Shot,
     Video,
     VideoDone,
+    Update(String), // найдена новая версия
+    UpdateFailed,
+    Quit,
     Menu(String),
 }
 
@@ -31,7 +34,9 @@ struct App {
     proxy: EventLoopProxy<Ev>,
     tray: Option<TrayIcon>,
     hotkeys: Option<GlobalHotKeyManager>,
+    menu: Option<Menu>,
     video_item: Option<MenuItem>,
+    update_item: Option<MenuItem>,
     shot: Option<Child>,
     video_running: bool,
     video_stdin: Option<ChildStdin>, // закрыть — значит остановить запись
@@ -116,12 +121,28 @@ impl ApplicationHandler<Ev> for App {
             &MenuItem::with_id("quit", "Выход", true, None),
         ]);
         self.tray = TrayIconBuilder::new()
-            .with_menu(Box::new(menu))
+            .with_menu(Box::new(menu.clone()))
             .with_menu_on_left_click(false)
             .with_tooltip("Скриншот — клик или Ctrl+Alt+S")
             .with_icon(icon(false))
             .build()
             .ok();
+
+        self.menu = Some(menu);
+
+        // Раз в сутки спрашиваем GitHub о новой версии (только у установленной копии).
+        if update::installed() {
+            let proxy = self.proxy.clone();
+            std::thread::spawn(move || {
+                loop {
+                    if let Some(v) = update::newer() {
+                        let _ = proxy.send_event(Ev::Update(v));
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(24 * 3600));
+                }
+            });
+        }
 
         // Если сочетание занято другой программой — остаются клик по значку и меню.
         if let Ok(m) = GlobalHotKeyManager::new() {
@@ -149,7 +170,45 @@ impl ApplicationHandler<Ev> for App {
                 self.video_stdin = None;
                 self.set_recording(false);
             }
+            Ev::Update(v) => {
+                if self.update_item.is_none() {
+                    let item = MenuItem::with_id("update", format!("Обновить до {v}"), true, None);
+                    if let Some(m) = &self.menu {
+                        let _ = m.prepend_items(&[&item, &PredefinedMenuItem::separator()]);
+                    }
+                    self.update_item = Some(item);
+                    let _ = spawn("toast")
+                        .and_then(|mut c| c.arg(format!("Есть обновление {v} — в меню значка")).spawn());
+                }
+            }
+            Ev::UpdateFailed => {
+                if let Some(i) = &self.update_item {
+                    i.set_text("Обновить (повторить)");
+                    i.set_enabled(true);
+                }
+            }
+            Ev::Quit => el.exit(),
             Ev::Menu(id) => match id.as_str() {
+                // ставим только по клику: скачиваем установщик и уступаем ему место
+                "update" => {
+                    if let Some(i) = &self.update_item {
+                        i.set_text("Обновление скачивается…");
+                        i.set_enabled(false);
+                    }
+                    let proxy = self.proxy.clone();
+                    std::thread::spawn(move || match update::install() {
+                        Ok(()) => {
+                            let _ = proxy.send_event(Ev::Quit);
+                        }
+                        Err(e) => {
+                            rfd::MessageDialog::new()
+                                .set_title("Обновление не установлено")
+                                .set_description(e.to_string())
+                                .show();
+                            let _ = proxy.send_event(Ev::UpdateFailed);
+                        }
+                    });
+                }
                 "shot" => {
                     menu_gone();
                     self.shot();
@@ -211,7 +270,9 @@ pub fn run() {
         proxy: el.create_proxy(),
         tray: None,
         hotkeys: None,
+        menu: None,
         video_item: None,
+        update_item: None,
         shot: None,
         video_running: false,
         video_stdin: None,

@@ -558,8 +558,9 @@ impl eframe::App for Overlay {
 }
 
 /// Короткое оповещение внизу экрана: показывается секунду и исчезает само.
-pub fn toast(text: &'static str) -> Result<(), Box<dyn Error>> {
-    const SIZE: [f32; 2] = [260.0, 44.0];
+pub fn toast(text: String) -> Result<(), Box<dyn Error>> {
+    #[allow(non_snake_case)]
+    let SIZE = [60.0 + 9.5 * text.chars().count() as f32, 44.0];
     let (cx, cy) = cursor_pos();
     let mut vb = egui::ViewportBuilder::default()
         .with_decorations(false)
@@ -574,7 +575,7 @@ pub fn toast(text: &'static str) -> Result<(), Box<dyn Error>> {
         vb = vb.with_position([(x + w / 2.0) / s - SIZE[0] / 2.0, (y + h) / s - SIZE[1] - 90.0]);
     }
 
-    struct Toast(std::time::Instant, &'static str);
+    struct Toast(std::time::Instant, String);
     impl eframe::App for Toast {
         fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
             let rect = ui.ctx().content_rect();
@@ -582,11 +583,12 @@ pub fn toast(text: &'static str) -> Result<(), Box<dyn Error>> {
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                self.1,
+                &self.1,
                 egui::FontId::proportional(16.0),
                 Color32::WHITE,
             );
-            if self.0.elapsed().as_millis() > 1200 {
+            // длинный текст держим дольше
+            if self.0.elapsed().as_millis() > 800 + 40 * self.1.chars().count() as u128 {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
