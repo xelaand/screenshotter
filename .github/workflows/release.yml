@@ -32,7 +32,7 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc "/DAppVersion=$env:VERSION" installer\screenshoter.iss
+          & $iscc "/DAppVersion=$env:VERSION" installer\screenshotter.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Релиз
@@ -41,6 +41,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            dist/screenshoter-setup.exe \
-            target/release/screenshoter.exe \
+            dist/screenshotter-setup.exe \
+            target/release/screenshotter.exe \
             --title "$GITHUB_REF_NAME" --generate-notes

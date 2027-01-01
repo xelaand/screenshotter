@@ -69,7 +69,7 @@ pub fn run(pick: bool) -> Result<Option<Target>, Box<dyn Error>> {
         ..Default::default()
     };
     eframe::run_native(
-        "screenshoter",
+        "screenshotter",
         opts,
         Box::new(move |cc| Ok(Box::new(Overlay::new(cc, shot, pick2)))),
     )?;
@@ -595,7 +595,7 @@ pub fn toast(text: String) -> Result<(), Box<dyn Error>> {
         }
     }
     eframe::run_native(
-        "screenshoter",
+        "screenshotter",
         eframe::NativeOptions {
             viewport: vb,
             ..Default::default()

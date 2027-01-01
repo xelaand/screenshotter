@@ -1,4 +1,4 @@
-# Screenshoter
+# Screenshotter
 
 Лёгкая программа для снимков и записи экрана на Rust. Живёт в трее, умеет только нужное: снять, пометить, сохранить.
 
@@ -31,7 +31,7 @@
 cargo build --release
 ```
 
-Готовый файл: `target/release/screenshoter.exe`. Запускается без установки.
+Готовый файл: `target/release/screenshotter.exe`. Запускается без установки.
 
 ## Платформы
 

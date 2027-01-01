@@ -4,7 +4,7 @@ use std::{fs, path::PathBuf};
 fn file() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_default()
-        .join("screenshoter")
+        .join("screenshotter")
         .join("config.txt")
 }
 

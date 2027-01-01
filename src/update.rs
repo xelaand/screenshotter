@@ -2,7 +2,7 @@
 
 use std::{io, process::Command};
 
-const REPO: &str = "xelaand/screenshoter";
+const REPO: &str = "xelaand/screenshotter";
 
 fn curl() -> Command {
     let mut c = Command::new("curl");
@@ -11,7 +11,7 @@ fn curl() -> Command {
         use std::os::windows::process::CommandExt;
         c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: без мелькающей консоли
     }
-    c.args(["-sfL", "-H", "User-Agent: screenshoter"]);
+    c.args(["-sfL", "-H", "User-Agent: screenshotter"]);
     c
 }
 
@@ -45,12 +45,12 @@ pub fn newer() -> Option<String> {
 /// Скачивает установщик последнего релиза и запускает его без вопросов.
 /// Установщик сам закроет программу и запустит новую версию.
 pub fn install() -> io::Result<()> {
-    let setup = std::env::temp_dir().join("screenshoter-setup.exe");
+    let setup = std::env::temp_dir().join("screenshotter-setup.exe");
     let ok = curl()
         .args(["-m", "300", "-o"])
         .arg(&setup)
         .arg(format!(
-            "https://github.com/{REPO}/releases/latest/download/screenshoter-setup.exe"
+            "https://github.com/{REPO}/releases/latest/download/screenshotter-setup.exe"
         ))
         .status()?
         .success();
