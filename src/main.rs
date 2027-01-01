@@ -14,7 +14,7 @@ mod update;
 
 // Без аргументов — значок в трее. Трей запускает сам себя с аргументом:
 // `capture` — один снимок, `video` — выбор цели и запись до закрытия stdin,
-// `toast` — короткое оповещение.
+// `toast` — короткое оповещение, `update` — поставить последний релиз.
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("capture") => {
@@ -26,6 +26,12 @@ fn main() {
         Some("toast") => {
             let text = std::env::args().nth(2);
             let _ = overlay::toast(text.unwrap_or_else(|| "Скопировано в буфер".into()));
+        }
+        // обновление сразу, без меню: то же, что пункт «Обновить до …»
+        Some("update") => {
+            if let Err(e) = update::install() {
+                eprintln!("{e}");
+            }
         }
         _ => tray::run(),
     }
