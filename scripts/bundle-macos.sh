@@ -1,15 +1,26 @@
 #!/bin/bash
-# Собирает dist/Screenshotter.app. С флагом --universal — для Apple Silicon и Intel сразу
-# (нужны обе цели: rustup target add aarch64-apple-darwin x86_64-apple-darwin).
+# Собирает dist/Screenshotter.app.
+#   --universal  для Apple Silicon и Intel сразу
+#                (нужны обе цели: rustup target add aarch64-apple-darwin x86_64-apple-darwin)
+#   --dmg        ещё и dist/Screenshotter.dmg — образ диска для раздачи
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+universal= dmg=
+for arg in "$@"; do
+    case "$arg" in
+        --universal) universal=1 ;;
+        --dmg) dmg=1 ;;
+        *) echo "неизвестный флаг: $arg" >&2; exit 2 ;;
+    esac
+done
 
 version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 app=dist/Screenshotter.app
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-if [ "${1:-}" = "--universal" ]; then
+if [ -n "$universal" ]; then
     for t in aarch64-apple-darwin x86_64-apple-darwin; do
         cargo build --release --locked --target "$t"
     done
@@ -39,3 +50,15 @@ sed "s/__VERSION__/$version/g" assets/Info.plist > "$app/Contents/Info.plist"
 # Подпись без сертификата: годится для своего Мака, на чужом Gatekeeper спросит подтверждение.
 codesign --force -s - "$app"
 echo "готово: $app ($version)"
+
+if [ -n "$dmg" ]; then
+    # В образе — программа и ярлык «Программы»: открыл, перетащил, готово.
+    stage="$tmp/dmg"
+    mkdir "$stage"
+    cp -R "$app" "$stage/"
+    ln -s /Applications "$stage/Applications"
+    rm -f dist/Screenshotter.dmg
+    hdiutil create -quiet -volname Screenshotter -srcfolder "$stage" -format UDZO dist/Screenshotter.dmg
+    codesign --force -s - dist/Screenshotter.dmg
+    echo "готово: dist/Screenshotter.dmg"
+fi

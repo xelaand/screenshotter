@@ -1,5 +1,5 @@
 # Тег вида v0.1.0 -> релиз с установщиком и отдельным exe для Windows,
-# затем к нему добавляется zip с Screenshotter.app для macOS.
+# затем к нему добавляется Screenshotter.dmg для macOS.
 name: release
 
 on:
@@ -75,11 +75,9 @@ jobs:
       - name: Сборка для Apple Silicon и Intel
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          scripts/bundle-macos.sh --universal
-          # ditto, а не zip: сохраняет подпись и права на запуск
-          ditto -c -k --keepParent dist/Screenshotter.app dist/Screenshotter-macos.zip
+          scripts/bundle-macos.sh --universal --dmg
 
       - name: Файл в релиз
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/Screenshotter-macos.zip
+        run: gh release upload "$GITHUB_REF_NAME" dist/Screenshotter.dmg
