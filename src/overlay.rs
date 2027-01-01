@@ -47,6 +47,7 @@ struct Overlay {
     frame_no: u32,
     test: Option<String>, // SHOT_TEST=файл: самопроверка без участия человека
     finished: bool, // снимок уже сохранён, окно закрывается
+    shape: Option<(Rect, image::RgbaImage)>, // форма выбранного кликом окна и его рамка
 }
 
 /// Что записывать на видео: окно (его id) или экран (его левый верхний угол).
@@ -222,7 +223,26 @@ impl Overlay {
             frame_no: 0,
             test: std::env::var("SHOT_TEST").ok(),
             finished: false,
+            shape: None,
         }
+    }
+
+    /// Запоминает форму окна, выбранного кликом. У окон macOS скруглённые углы,
+    /// и в прямоугольной вырезке в них виден фон. Окно система отдаёт отдельной
+    /// картинкой с прозрачными углами — от неё берём только прозрачность.
+    fn pick_window(&mut self, hover: Option<(Rect, Option<u32>)>) {
+        self.shape = None;
+        #[cfg(target_os = "macos")]
+        if let Some((rect, Some(id))) = hover {
+            self.shape = xcap::Window::all()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|w| w.id().is_ok_and(|i| i == id))
+                .and_then(|w| w.capture_image().ok())
+                .map(|img| (rect, img));
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = hover;
     }
 
     /// Вырезает область, наносит пометки, кладёт в буфер и в файл.
@@ -233,6 +253,10 @@ impl Overlay {
         let w = ((sel.width() * k).round() as u32).clamp(1, iw - x0);
         let h = ((sel.height() * k).round() as u32).clamp(1, ih - y0);
         let mut out = image::imageops::crop_imm(&self.img, x0, y0, w, h).to_image();
+        // окно, выбранное кликом, — без фона в скруглённых углах
+        if let Some((_, shape)) = self.shape.as_ref().filter(|(r, _)| *r == sel) {
+            cut_shape(&mut out, shape);
+        }
 
         {
             use tiny_skia as ts;
@@ -449,6 +473,7 @@ impl eframe::App for Overlay {
                             self.phase = Phase::Edit(r.intersect(screen));
                         }
                     } else if resp.clicked() {
+                        self.pick_window(hover);
                         self.phase = Phase::Edit(hover.map_or(screen, |h| h.0));
                     } else if enter {
                         self.phase = Phase::Edit(screen);
@@ -547,7 +572,12 @@ impl eframe::App for Overlay {
         // Самопроверка: выделяем область, ставим пометки, сохраняем вид оверлея и результат.
         if let Some(path) = self.test.clone().filter(|_| !self.finished) {
             ctx.request_repaint();
-            if self.frame_no == 20 {
+            // SHOT_TEST_WIN — вместо области берём верхнее окно, как по клику
+            if self.frame_no == 20 && std::env::var("SHOT_TEST_WIN").is_ok() {
+                let top = self.wins.first().map(|(r, id)| (Rect::from_min_max(r.min / k, r.max / k), Some(*id)));
+                self.pick_window(top);
+                self.phase = Phase::Edit(top.map_or(screen, |t| t.0));
+            } else if self.frame_no == 20 {
                 let sel = Rect::from_min_size(pos2(200.0, 150.0), vec2(600.0, 320.0));
                 self.phase = Phase::Edit(sel);
                 for (tool, a, b) in [
@@ -665,4 +695,38 @@ pub fn toast(text: String) -> Result<(), Box<dyn Error>> {
         Box::new(move |_| Ok(Box::new(Toast(std::time::Instant::now(), text)))),
     )?;
     Ok(())
+}
+
+/// Делает прозрачным всё, что прозрачно в `shape`. Форма другого размера
+/// (окно частично за краем экрана) не применяется.
+fn cut_shape(out: &mut image::RgbaImage, shape: &image::RgbaImage) {
+    if out.dimensions() != shape.dimensions() {
+        return;
+    }
+    for (o, s) in out.pixels_mut().zip(shape.pixels()) {
+        o.0[3] = o.0[3].min(s.0[3]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn cut_shape_makes_pixels_outside_window_transparent() {
+        let mut out = RgbaImage::from_pixel(2, 1, Rgba([10, 20, 30, 255]));
+        let mut shape = RgbaImage::from_pixel(2, 1, Rgba([0, 0, 0, 255]));
+        shape.put_pixel(0, 0, Rgba([0, 0, 0, 0])); // угол окна
+        cut_shape(&mut out, &shape);
+        assert_eq!(out.get_pixel(0, 0).0, [10, 20, 30, 0]);
+        assert_eq!(out.get_pixel(1, 0).0, [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn cut_shape_ignores_shape_of_other_size() {
+        let mut out = RgbaImage::from_pixel(2, 1, Rgba([10, 20, 30, 255]));
+        cut_shape(&mut out, &RgbaImage::new(3, 1));
+        assert!(out.pixels().all(|p| p.0[3] == 255));
+    }
 }
