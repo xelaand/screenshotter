@@ -1,4 +1,5 @@
-# Тег вида v0.1.0 -> сборка под Windows и релиз с установщиком и отдельным exe.
+# Тег вида v0.1.0 -> сборка под Windows и macOS и релиз:
+# установщик и отдельный exe для Windows, zip с Screenshotter.app для macOS.
 name: release
 
 on:
@@ -35,12 +36,48 @@ jobs:
           & $iscc "/DAppVersion=$env:VERSION" installer\screenshotter.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          if-no-files-found: error
+          path: |
+            dist/screenshotter-setup.exe
+            target/release/screenshotter.exe
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Сборка для Apple Silicon и Intel
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          scripts/bundle-macos.sh --universal
+          # ditto, а не zip: сохраняет подпись и права на запуск
+          ditto -c -k --keepParent dist/Screenshotter.app dist/Screenshotter-macos.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          if-no-files-found: error
+          path: dist/Screenshotter-macos.zip
+
+  release:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+
       - name: Релиз
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+        # имена файлов Windows не менять: по ним программа скачивает обновление
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            dist/screenshotter-setup.exe \
-            target/release/screenshotter.exe \
+            out/windows/dist/screenshotter-setup.exe \
+            out/windows/target/release/screenshotter.exe \
+            out/macos/Screenshotter-macos.zip \
+            --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" --generate-notes

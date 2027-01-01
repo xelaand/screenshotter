@@ -1,0 +1,19 @@
+# Проверка, что программа собирается и тесты проходят на обеих системах.
+name: check
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo check --locked
+      - run: cargo test --locked
