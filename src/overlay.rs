@@ -57,6 +57,11 @@ pub enum Target {
 
 /// `pick = false` — снимок с редактором. `pick = true` — только выбор цели для видео.
 pub fn run(pick: bool) -> Result<Option<Target>, Box<dyn Error>> {
+    #[cfg(target_os = "macos")]
+    if !crate::mac::screen_access() {
+        crate::mac::ask_screen_access();
+        return Ok(None);
+    }
     // Экран снимаем до создания окна: так оверлей точно не попадёт в кадр.
     let shot = grab()?;
     let picked = Arc::new(Mutex::new(None));

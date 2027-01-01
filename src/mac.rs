@@ -12,6 +12,8 @@ struct CGPoint {
 unsafe extern "C" {
     fn CGEventCreate(source: *const c_void) -> *const c_void;
     fn CGEventGetLocation(event: *const c_void) -> CGPoint;
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -58,5 +60,33 @@ pub fn raise_overlay(w: &winit::window::Window) {
         let app: *mut AnyObject = msg_send![objc2::class!(NSApplication), sharedApplication];
         let _: () = msg_send![app, activateIgnoringOtherApps: true];
         let _: () = msg_send![win, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+    }
+}
+
+/// Выдано ли разрешение «Запись экрана». Без него macOS не сообщает об ошибке,
+/// а отдаёт снимок без чужих окон — одни обои.
+pub fn screen_access() -> bool {
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
+
+/// Объясняет, зачем нужно разрешение, и открывает нужный раздел настроек.
+pub fn ask_screen_access() {
+    const OPEN: &str = "Открыть настройки";
+    // вызов заносит программу в список в настройках (и в первый раз показывает системный запрос)
+    unsafe { CGRequestScreenCaptureAccess() };
+    let answer = rfd::MessageDialog::new()
+        .set_title("Нужно разрешение на запись экрана")
+        .set_description(
+            "Без него macOS отдаёт снимок без окон. Включите Screenshotter в Настройках → \
+             Конфиденциальность и безопасность → Запись экрана и сделайте снимок ещё раз.",
+        )
+        .set_buttons(rfd::MessageButtons::OkCancelCustom(OPEN.into(), "Отмена".into()))
+        .show();
+    if matches!(&answer, rfd::MessageDialogResult::Custom(s) if s == OPEN)
+        || answer == rfd::MessageDialogResult::Ok
+    {
+        let _ = std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+            .spawn();
     }
 }
