@@ -61,11 +61,19 @@ pub fn run(pick: bool) -> Result<Option<Target>, Box<dyn Error>> {
     let shot = grab()?;
     let picked = Arc::new(Mutex::new(None));
     let pick2 = pick.then(|| picked.clone());
+    let vb = egui::ViewportBuilder::default()
+        .with_decorations(false)
+        .with_taskbar(false);
+    // На macOS — обычное окно размером с экран (см. mac::raise_overlay).
+    #[cfg(target_os = "macos")]
+    let vb = vb
+        .with_position([shot.mon_pos.0 as f32, shot.mon_pos.1 as f32])
+        .with_inner_size(shot.mon_size)
+        .with_resizable(false);
+    #[cfg(not(target_os = "macos"))]
+    let vb = vb.with_fullscreen(true);
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_decorations(false)
-            .with_fullscreen(true)
-            .with_taskbar(false),
+        viewport: vb,
         ..Default::default()
     };
     eframe::run_native(
@@ -107,6 +115,8 @@ fn cursor_pos() -> (i32, i32) {
 struct Shot {
     img: image::RgbaImage,
     mon_pos: (i32, i32),
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    mon_size: [f32; 2], // в тех же единицах, что mon_pos
     wins: Vec<(Rect, u32)>,
 }
 
@@ -144,13 +154,14 @@ fn grab() -> Result<Shot, Box<dyn Error>> {
     Ok(Shot {
         img,
         mon_pos: (mx, my),
+        mon_size: [mon.width()? as f32, mon.height()? as f32],
         wins,
     })
 }
 
 impl Overlay {
     fn new(cc: &eframe::CreationContext<'_>, shot: Shot, pick: Option<Arc<Mutex<Option<Target>>>>) -> Self {
-        let Shot { img, mon_pos, wins } = shot;
+        let Shot { img, mon_pos, wins, .. } = shot;
         // Видеокарта может не принять текстуру во весь экран — режем на плитки.
         let max = cc.egui_ctx.input(|i| i.max_texture_side).min(2048) as u32;
         let mut tiles = Vec::new();
@@ -312,6 +323,11 @@ impl eframe::App for Overlay {
 
         // Первый кадр: переезжаем на экран, который сняли, и берём фокус.
         if self.frame_no == 1 {
+            #[cfg(target_os = "macos")]
+            if let Some(w) = frame.winit_window() {
+                crate::mac::raise_overlay(w);
+            }
+            #[cfg(not(target_os = "macos"))]
             if let Some(w) = frame.winit_window() {
                 let (mx, my) = self.mon_pos;
                 let on_target = w
