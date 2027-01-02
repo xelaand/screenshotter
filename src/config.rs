@@ -52,3 +52,12 @@ pub fn flag(key: &str) -> bool {
 pub fn set_flag(key: &str, on: bool) {
     set(key, if on { "1" } else { "0" });
 }
+
+/// Вид просмотрщика: эскизы (по умолчанию) или список.
+pub fn view_grid() -> bool {
+    get("view").as_deref() != Some("list")
+}
+
+pub fn set_view_grid(on: bool) {
+    set("view", if on { "grid" } else { "list" });
+}
