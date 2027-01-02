@@ -61,6 +61,10 @@ fn video() {
     }
     // даём окну отсчёта исчезнуть с экрана
     std::thread::sleep(std::time::Duration::from_millis(200));
+    // «стоп» сразу после последней цифры — тоже отмена, а не запись в долю секунды
+    if CANCELLED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     match record::run(target, config::flag("mic"), config::flag("sys")) {
         Ok(path) => {
             eprintln!("сохранено: {}", path.display());
@@ -82,14 +86,15 @@ fn video() {
     }
 }
 
+/// Трей закрыл stdin, пока запись ещё не началась.
+#[cfg(any(windows, target_os = "macos"))]
+static CANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Показывает отсчёт перед записью и ждёт его конца. `false` — запись отменили:
 /// трей закрыл stdin, не дожидаясь нуля.
 #[cfg(any(windows, target_os = "macos"))]
 fn wait_countdown() -> bool {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
+    use std::sync::atomic::Ordering;
     let child = std::env::current_exe().and_then(|exe| {
         std::process::Command::new(exe)
             .arg("countdown")
@@ -98,14 +103,12 @@ fn wait_countdown() -> bool {
     });
     // отсчёт не запустился — пишем сразу, видео важнее
     let Ok(mut child) = child else { return true };
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let flag = cancelled.clone();
-    std::thread::spawn(move || {
+    std::thread::spawn(|| {
         let _ = std::io::stdin().read_line(&mut String::new());
-        flag.store(true, Ordering::Relaxed);
+        CANCELLED.store(true, Ordering::Relaxed);
     });
     loop {
-        if cancelled.load(Ordering::Relaxed) {
+        if CANCELLED.load(Ordering::Relaxed) {
             let _ = child.kill();
             let _ = child.wait();
             return false;

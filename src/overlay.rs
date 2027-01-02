@@ -756,11 +756,16 @@ pub fn countdown() -> Result<(), Box<dyn Error>> {
         .with_active(false) // человек в это время убирает лишнее с экрана — фокус не трогаем
         .with_resizable(false)
         .with_inner_size(SIZE);
-    if let Ok(m) = xcap::Monitor::from_point(cx, cy) {
+    // Не узнали размеры экрана — окно встанет куда придётся, но отсчёт всё равно пройдёт.
+    let center = || -> Result<[f32; 2], Box<dyn Error>> {
+        let m = xcap::Monitor::from_point(cx, cy)?;
         // xcap на macOS отдаёт экран уже в логических точках, на Windows — в пикселях
         let s = if cfg!(target_os = "macos") { 1.0 } else { m.scale_factor()? };
         let (x, y, w, h) = (m.x()? as f32, m.y()? as f32, m.width()? as f32, m.height()? as f32);
-        vb = vb.with_position([(x + w / 2.0) / s - SIZE[0] / 2.0, (y + h / 2.0) / s - SIZE[1] / 2.0]);
+        Ok([(x + w / 2.0) / s - SIZE[0] / 2.0, (y + h / 2.0) / s - SIZE[1] / 2.0])
+    };
+    if let Ok(pos) = center() {
+        vb = vb.with_position(pos);
     }
 
     struct Countdown(std::time::Instant);
