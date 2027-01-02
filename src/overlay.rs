@@ -45,6 +45,10 @@ struct Overlay {
     tool: Tool,
     marks: Vec<Mark>,
     frame_no: u32,
+    regions: crate::regions::Regions, // области внутри окон, найденные по снимку
+    level: usize, // на сколько шагов выделение под курсором крупнее самой мелкой области
+    level_base: Option<[usize; 4]>, // самая мелкая область, от которой отсчитан level
+    scroll: f32, // накопленная прокрутка колёсика
     notch: f32, // высота полосы с вырезом камеры, в точках
     test: Option<String>, // SHOT_TEST=файл: самопроверка без участия человека
     finished: bool, // снимок уже сохранён, окно закрывается
@@ -211,6 +215,10 @@ impl Overlay {
             }
         }
         Self {
+            regions: crate::regions::Regions::new(&img),
+            level: 0,
+            level_base: None,
+            scroll: 0.0,
             img,
             tiles,
             mon_pos,
@@ -456,6 +464,37 @@ impl eframe::App for Overlay {
                         close = true;
                     }
                 } else {
+                    // Внутри окна ищем области по снимку. Под курсором — самая мелкая,
+                    // колёсико или стрелки вверх/вниз ведут к более крупным и обратно к окну.
+                    let hover = hover.map(|(win, id)| {
+                        let p = ptr.unwrap_or_default();
+                        let found = self.regions.around(p.x * k, p.y * k, k);
+                        if found.first() != self.level_base.as_ref() {
+                            self.level_base = found.first().copied();
+                            self.level = 0;
+                        }
+                        let mut chain: Vec<(Rect, Option<u32>)> = found
+                            .into_iter()
+                            .map(|r| Rect::from_min_max(pos2(r[0] as f32, r[1] as f32) / k, pos2(r[2] as f32, r[3] as f32) / k))
+                            .filter(|r| win.expand(1.0).contains_rect(*r) && r.area() < win.area() * 0.95)
+                            .map(|r| (r, None))
+                            .collect();
+                        chain.push((win, id));
+                        if id.is_some() {
+                            chain.push((screen, None));
+                        }
+                        let (wheel, up, down) = ctx.input(|i| {
+                            (i.smooth_scroll_delta().y, i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown))
+                        });
+                        self.scroll += wheel;
+                        let mut step = up as i32 - down as i32;
+                        if self.scroll.abs() >= 40.0 {
+                            step += self.scroll.signum() as i32;
+                            self.scroll = 0.0;
+                        }
+                        self.level = (self.level as i32 + step).clamp(0, chain.len() as i32 - 1) as usize;
+                        chain[self.level]
+                    });
                     if resp.drag_started_by(PointerButton::Primary) {
                         self.drag = origin;
                     }
@@ -491,7 +530,7 @@ impl eframe::App for Overlay {
                 let hint = if self.pick.is_some() {
                     "Запись видео: клик — окно · Enter — весь экран · Esc — отмена"
                 } else {
-                    "Потяните — область · Клик — окно · Enter — весь экран · Esc — отмена"
+                    "Потяните — область · Клик — область под курсором · Колёсико — крупнее/мельче · Enter — весь экран · Esc — отмена"
                 };
                 egui::Area::new("hint".into())
                     .anchor(egui::Align2::CENTER_TOP, vec2(0.0, self.notch + 12.0))
