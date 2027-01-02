@@ -323,36 +323,44 @@ pub fn run() {
 /// В строке меню macOS значок шаблонный: система сама красит его под светлую и тёмную тему.
 const TEMPLATE: bool = cfg!(target_os = "macos");
 
+/// Сторона значка в пикселях. В строке меню macOS рисуем его в 18 точек — на ретине
+/// это 36 пикселей, пиксель в пиксель. Без указания масштаба система считает
+/// пиксель картинки точкой и растягивает её до высоты строки меню.
+const ICON: u32 = if cfg!(target_os = "macos") { 36 } else { 32 };
+
 /// Значок рисуем кодом, чтобы не таскать файл: красный круг в белом кольце,
 /// во время записи — сплошной красный. Шаблонный — тот же рисунок чёрным.
+/// Края сглажены: прозрачность пикселя — доля, на которую его накрывает фигура.
 fn icon_px(recording: bool, template: bool) -> Vec<u8> {
-    const N: i32 = 32;
-    const RED: [u8; 4] = [230, 30, 30, 255];
-    const NONE: [u8; 4] = [0, 0, 0, 0];
+    const RED: [u8; 3] = [230, 30, 30];
     let (dot, ring) = if template {
-        ([0, 0, 0, 255], [0, 0, 0, 255])
+        ([0, 0, 0], [0, 0, 0])
     } else if recording {
         (RED, RED)
     } else {
-        (RED, [255, 255, 255, 255])
+        (RED, [255, 255, 255])
     };
-    let mut px = Vec::with_capacity((N * N * 4) as usize);
-    for y in 0..N {
-        for x in 0..N {
-            let d = (((x - N / 2).pow(2) + (y - N / 2).pow(2)) as f32).sqrt();
-            px.extend_from_slice(&match d {
-                d if d < 8.0 => dot,
-                d if d < 11.0 && !recording => NONE,
-                d if d < 15.0 => ring,
-                _ => NONE,
-            });
+    let n = ICON as f32;
+    let u = n / 32.0; // радиусы заданы для значка 32×32
+    let inside = |d: f32, r: f32| (r * u - d + 0.5).clamp(0.0, 1.0); // покрытие кругом радиуса r
+    let mut px = Vec::with_capacity((ICON * ICON * 4) as usize);
+    for y in 0..ICON {
+        for x in 0..ICON {
+            let d = (x as f32 + 0.5 - n / 2.0).hypot(y as f32 + 0.5 - n / 2.0);
+            let (a_dot, a_ring) = if recording {
+                (inside(d, 15.0), 0.0)
+            } else {
+                (inside(d, 8.0), inside(d, 15.0) * (1.0 - inside(d, 11.0)))
+            };
+            let (rgb, a) = if a_dot >= a_ring { (dot, a_dot) } else { (ring, a_ring) };
+            px.extend_from_slice(&[rgb[0], rgb[1], rgb[2], (a * 255.0).round() as u8]);
         }
     }
     px
 }
 
 fn icon(recording: bool) -> Icon {
-    Icon::from_rgba(icon_px(recording, TEMPLATE && !recording), 32, 32).unwrap()
+    Icon::from_rgba_with_scale(icon_px(recording, TEMPLATE && !recording), ICON, ICON, 2.0).unwrap()
 }
 
 #[cfg(test)]
@@ -372,14 +380,21 @@ mod tests {
     #[test]
     fn template_icon_is_black_with_alpha() {
         let px = icon_px(false, true);
-        assert_eq!(px.len(), 32 * 32 * 4);
+        assert_eq!(px.len(), (ICON * ICON * 4) as usize);
         assert!(px.chunks(4).all(|p| p[..3] == [0, 0, 0]));
         assert!(px.chunks(4).any(|p| p[3] == 255) && px.chunks(4).any(|p| p[3] == 0));
     }
 
     #[test]
+    fn icon_edges_are_smoothed() {
+        let px = icon_px(false, true);
+        assert!(px.chunks(4).any(|p| p[3] > 0 && p[3] < 255));
+    }
+
+    #[test]
     fn recording_icon_is_red() {
         let px = icon_px(true, false);
-        assert_eq!(&px[(16 * 32 + 16) * 4..][..4], &[230, 30, 30, 255]);
+        let mid = (ICON / 2 * ICON + ICON / 2) as usize;
+        assert_eq!(&px[mid * 4..][..4], &[230, 30, 30, 255]);
     }
 }
