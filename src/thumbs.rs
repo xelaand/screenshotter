@@ -62,7 +62,17 @@ fn video_thumb(path: &Path) -> Option<RgbaImage> {
     img
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+#[path = "thumbs_win.rs"]
+mod win;
+
+/// Системная миниатюра видео — та же, что в Проводнике.
+#[cfg(windows)]
+fn video_thumb(path: &Path) -> Option<RgbaImage> {
+    win::video_thumb(path, SIDE)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn video_thumb(_: &Path) -> Option<RgbaImage> {
     None
 }
