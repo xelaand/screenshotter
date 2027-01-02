@@ -15,10 +15,11 @@ mod record;
 mod thumbs;
 mod tray;
 mod update;
+mod viewer;
 
 // Без аргументов — значок в трее. Трей запускает сам себя с аргументом:
 // `capture` — один снимок, `video` — выбор цели и запись до закрытия stdin,
-// `countdown` — отсчёт перед записью, `toast` — короткое оповещение, `update` — поставить последний релиз.
+// `view` — окно просмотра папки снимков, `countdown` — отсчёт перед записью, `toast` — короткое оповещение, `update` — поставить последний релиз.
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("capture") => {
@@ -27,6 +28,11 @@ fn main() {
             }
         }
         Some("video") => video(),
+        Some("view") => {
+            if let Err(e) = viewer::run() {
+                eprintln!("{e}");
+            }
+        }
         Some("toast") => {
             let text = std::env::args().nth(2);
             let _ = overlay::toast(text.unwrap_or_else(|| "Скопировано в буфер".into()));
