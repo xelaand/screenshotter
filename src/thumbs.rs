@@ -99,6 +99,16 @@ impl<K: PartialEq> Queue<K> {
     }
 }
 
+/// Сколько эскизов держим в памяти (около 160 КБ каждый).
+const KEEP: usize = 600;
+
+/// `n` ключей, к которым не обращались дольше всего.
+fn oldest<K>(stamps: impl Iterator<Item = (K, u64)>, n: usize) -> Vec<K> {
+    let mut all: Vec<(K, u64)> = stamps.collect();
+    all.sort_by_key(|(_, t)| *t);
+    all.into_iter().take(n).map(|(k, _)| k).collect()
+}
+
 pub enum Thumb<'a> {
     Pending,
     Ready(&'a egui::TextureHandle),
@@ -117,7 +127,8 @@ type Job = (Id, bool);
 
 pub struct Thumbs {
     ctx: egui::Context,
-    cache: HashMap<Id, State>,
+    cache: HashMap<Id, (State, u64)>, // эскиз и когда его спрашивали в последний раз
+    clock: u64,
     jobs: Arc<(Mutex<Queue<Job>>, Condvar)>,
     done: mpsc::Receiver<(Id, Option<RgbaImage>)>,
 }
@@ -145,7 +156,7 @@ impl Thumbs {
                 ctx2.request_repaint();
             }
         });
-        Self { ctx: ctx.clone(), cache: HashMap::new(), jobs, done }
+        Self { ctx: ctx.clone(), cache: HashMap::new(), clock: 0, jobs, done }
     }
 
     /// Эскиз файла; первый вызов ставит файл в очередь.
@@ -153,7 +164,7 @@ impl Thumbs {
         while let Ok((id, img)) = self.done.try_recv() {
             // эскиз файла, которого уже нет в папке, не нужен
             let Some(slot) = self.cache.get_mut(&id) else { continue };
-            *slot = match img {
+            slot.0 = match img {
                 Some(img) => {
                     let size = [img.width() as usize, img.height() as usize];
                     let pixels = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
@@ -164,12 +175,21 @@ impl Thumbs {
             };
         }
         let id = (e.path.clone(), e.modified);
-        if !self.cache.contains_key(&id) {
-            self.cache.insert(id.clone(), State::Pending);
+        self.clock += 1;
+        if let Some(slot) = self.cache.get_mut(&id) {
+            slot.1 = self.clock;
+        } else {
+            // при прокрутке большой папки память не растёт без конца: давно не виденное выбрасываем
+            if self.cache.len() >= KEEP {
+                for old in oldest(self.cache.iter().map(|(k, v)| (k.clone(), v.1)), KEEP / 4) {
+                    self.cache.remove(&old);
+                }
+            }
+            self.cache.insert(id.clone(), (State::Pending, self.clock));
             self.jobs.0.lock().unwrap().push((id.clone(), e.video));
             self.jobs.1.notify_one();
         }
-        match &self.cache[&id] {
+        match &self.cache[&id].0 {
             State::Pending => Thumb::Pending,
             State::Ready(t) => Thumb::Ready(t),
             State::Failed => Thumb::Failed,
@@ -225,5 +245,11 @@ mod tests {
         q.push('c');
         q.push('a');
         assert_eq!([q.pop(), q.pop(), q.pop(), q.pop()], [Some('a'), Some('c'), Some('b'), None]);
+    }
+
+    #[test]
+    fn oldest_picks_least_recently_used() {
+        assert_eq!(oldest([('a', 5), ('b', 1), ('c', 3)].into_iter(), 2), ['b', 'c']);
+        assert!(oldest([('a', 5)].into_iter(), 0).is_empty());
     }
 }

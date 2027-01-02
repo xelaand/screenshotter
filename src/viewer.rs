@@ -30,7 +30,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Screenshotter")
             .with_inner_size([960.0, 640.0])
-            .with_min_inner_size([480.0, 320.0]),
+            .with_min_inner_size([480.0, 320.0])
+            // пустой значок — «оставить значок программы»; иначе eframe ставит свой
+            .with_icon(egui::IconData::default()),
         event_loop_builder: regular_app(),
         ..Default::default()
     };
@@ -59,6 +61,10 @@ fn raise_on_request(ctx: egui::Context) {
         while matches!(std::io::stdin().read_line(&mut line), Ok(n) if n > 0) {
             line.clear();
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.request_repaint();
+            // свёрнутое окно фокус не берёт, а разворачивается оно не сразу — просим ещё раз
+            std::thread::sleep(Duration::from_millis(500));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             ctx.request_repaint();
         }
@@ -114,6 +120,10 @@ fn copy_image(path: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 fn copy_path(path: &Path) -> Result<(), Box<dyn Error>> {
+    // путь к файлу, которого уже нет, никому не нужен
+    if !path.exists() {
+        return Err("файла больше нет".into());
+    }
     arboard::Clipboard::new()?.set_text(path.to_string_lossy())?;
     Ok(())
 }
@@ -280,6 +290,7 @@ enum Act {
     Close,
     // в виде «одно изображение»
     Back,
+    Step(bool), // к следующей (true) или предыдущей картинке
     Undo,
     Done, // пометки — в новый файл и в буфер
 }
@@ -401,6 +412,18 @@ impl Viewer {
                 }
             }
             Act::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Act::Step(forward) => {
+                // картинку, которая не открывается, перешагиваем: иначе за неё не пройти
+                let mut i = self.sel;
+                while let Some(j) = i.and_then(|i| neighbour(&self.entries, i, forward)) {
+                    if let Ok(s) = Single::open(ctx, &self.entries[j].path) {
+                        self.sel = Some(j);
+                        self.open = Some(s);
+                        break;
+                    }
+                    i = Some(j);
+                }
+            }
             Act::Back => {
                 self.open = None;
                 self.reveal = true;
@@ -457,7 +480,7 @@ impl Viewer {
             act = Some(Act::Undo);
         } else if left || right {
             // несохранённые пометки при листании отбрасываются молча
-            act = self.sel.and_then(|i| neighbour(&self.entries, i, right)).map(Act::Open);
+            act = Some(Act::Step(right));
         }
 
         let images = |e: &[Entry]| e.iter().filter(|e| !e.video).count();
@@ -856,5 +879,37 @@ mod tests {
         assert!(v.open.as_ref().is_some_and(|s| s.path.ends_with("good.png")));
         assert_eq!(v.sel, Some(idx(&v, "good.png")));
         assert!(v.status.as_ref().is_some_and(|(t, _)| t.starts_with("Не открылось")));
+    }
+
+    #[test]
+    fn copy_path_of_missing_file_is_error() {
+        assert!(copy_path(Path::new("/нет/такого.png")).is_err());
+    }
+
+    #[test]
+    fn arrows_step_over_picture_that_does_not_open() {
+        use std::time::Duration;
+        let dir = crate::files::tests::tmp("step-over");
+        let put = |name: &str, secs: u64, good: bool| {
+            let p = dir.join(name);
+            if good { image::RgbaImage::new(4, 4).save(&p).unwrap() } else { std::fs::write(&p, b"").unwrap() }
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)).unwrap();
+        };
+        put("a.png", 300, true);
+        put("bad.png", 200, false);
+        put("c.png", 100, true);
+        let ctx = egui::Context::default();
+        let dir2 = dir.clone();
+        let mut v = Viewer::at(&ctx, Box::new(move || dir2.clone()), Some(String::new()));
+        v.act(Act::Open(0), &ctx);
+        v.act(Act::Step(true), &ctx);
+        assert!(v.open.as_ref().is_some_and(|s| s.path.ends_with("c.png")));
+        assert_eq!(v.sel, Some(2));
+        // дальше картинок нет — остаёмся на месте
+        v.act(Act::Step(true), &ctx);
+        assert!(v.open.as_ref().is_some_and(|s| s.path.ends_with("c.png")));
+        v.act(Act::Step(false), &ctx);
+        assert!(v.open.as_ref().is_some_and(|s| s.path.ends_with("a.png")));
     }
 }
