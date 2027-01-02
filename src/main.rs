@@ -12,6 +12,7 @@ mod record;
 #[cfg(target_os = "macos")]
 #[path = "record_mac.rs"]
 mod record;
+mod thumbs;
 mod tray;
 mod update;
 
