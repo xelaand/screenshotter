@@ -56,7 +56,10 @@ fn video() {
             _ => return,
         }
     };
-    // даём оверлею исчезнуть с экрана
+    if std::env::var("SHOT_TEST").is_err() && !wait_countdown() {
+        return;
+    }
+    // даём окну отсчёта исчезнуть с экрана
     std::thread::sleep(std::time::Duration::from_millis(200));
     match record::run(target, config::flag("mic"), config::flag("sys")) {
         Ok(path) => {
@@ -76,6 +79,41 @@ fn video() {
                 .set_description(e.to_string())
                 .show();
         }
+    }
+}
+
+/// Показывает отсчёт перед записью и ждёт его конца. `false` — запись отменили:
+/// трей закрыл stdin, не дожидаясь нуля.
+#[cfg(any(windows, target_os = "macos"))]
+fn wait_countdown() -> bool {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let child = std::env::current_exe().and_then(|exe| {
+        std::process::Command::new(exe)
+            .arg("countdown")
+            .stdin(std::process::Stdio::null())
+            .spawn()
+    });
+    // отсчёт не запустился — пишем сразу, видео важнее
+    let Ok(mut child) = child else { return true };
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let flag = cancelled.clone();
+    std::thread::spawn(move || {
+        let _ = std::io::stdin().read_line(&mut String::new());
+        flag.store(true, Ordering::Relaxed);
+    });
+    loop {
+        if cancelled.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return false;
+        }
+        if !matches!(child.try_wait(), Ok(None)) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
 
