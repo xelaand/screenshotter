@@ -93,6 +93,39 @@ pub fn raise_overlay(w: &winit::window::Window) {
     }
 }
 
+/// Высота полосы с вырезом камеры на экране окна, в точках; 0 — выреза нет.
+/// Оверлей закрывает и эту полосу, поэтому подсказки нужно рисовать ниже неё.
+pub fn notch_height(w: &winit::window::Window) -> f32 {
+    use objc2::{encode::{Encode, Encoding}, msg_send, runtime::AnyObject, sel};
+
+    #[repr(C)]
+    struct Insets {
+        top: f64,
+        left: f64,
+        bottom: f64,
+        right: f64,
+    }
+    unsafe impl Encode for Insets {
+        const ENCODING: Encoding =
+            Encoding::Struct("NSEdgeInsets", &[f64::ENCODING, f64::ENCODING, f64::ENCODING, f64::ENCODING]);
+    }
+
+    let Some(win) = ns_window(w) else { return 0.0 };
+    unsafe {
+        let screen: *mut AnyObject = msg_send![win, screen];
+        if screen.is_null() {
+            return 0.0;
+        }
+        // safeAreaInsets появился в macOS 12
+        let known: bool = msg_send![screen, respondsToSelector: sel!(safeAreaInsets)];
+        if !known {
+            return 0.0;
+        }
+        let insets: Insets = msg_send![screen, safeAreaInsets];
+        insets.top as f32
+    }
+}
+
 /// Выдано ли разрешение «Запись экрана». Без него macOS не сообщает об ошибке,
 /// а отдаёт снимок без чужих окон — одни обои.
 pub fn screen_access() -> bool {

@@ -45,6 +45,7 @@ struct Overlay {
     tool: Tool,
     marks: Vec<Mark>,
     frame_no: u32,
+    notch: f32, // высота полосы с вырезом камеры, в точках
     test: Option<String>, // SHOT_TEST=файл: самопроверка без участия человека
     finished: bool, // снимок уже сохранён, окно закрывается
     shape: Option<(Rect, image::RgbaImage)>, // форма выбранного кликом окна и его рамка
@@ -221,6 +222,7 @@ impl Overlay {
             tool: Tool::Arrow,
             marks: Vec::new(),
             frame_no: 0,
+            notch: 0.0,
             test: std::env::var("SHOT_TEST").ok(),
             finished: false,
             shape: None,
@@ -381,6 +383,7 @@ impl eframe::App for Overlay {
             #[cfg(target_os = "macos")]
             if let Some(w) = frame.winit_window() {
                 crate::mac::raise_overlay(w);
+                self.notch = crate::mac::notch_height(w);
             }
             #[cfg(not(target_os = "macos"))]
             if let Some(w) = frame.winit_window() {
@@ -491,7 +494,7 @@ impl eframe::App for Overlay {
                     "Потяните — область · Клик — окно · Enter — весь экран · Esc — отмена"
                 };
                 egui::Area::new("hint".into())
-                    .anchor(egui::Align2::CENTER_TOP, vec2(0.0, 12.0))
+                    .anchor(egui::Align2::CENTER_TOP, vec2(0.0, self.notch + 12.0))
                     .interactable(false)
                     .show(&ctx, |ui| {
                         egui::Frame::popup(ui.style()).show(ui, |ui| {
