@@ -159,9 +159,23 @@ fn status_ui(ui: &mut egui::Ui, status: &Option<Status>) {
 }
 
 /// Открывает файл программой по умолчанию (видео — системным проигрывателем).
+#[cfg(not(windows))]
 fn open_in_system(path: &Path) -> std::io::Result<()> {
-    let opener = if cfg!(windows) { "explorer" } else { "open" };
-    std::process::Command::new(opener).arg(path).spawn().map(drop)
+    std::process::Command::new("open").arg(path).spawn().map(drop)
+}
+
+/// На Windows — через оболочку, а не `explorer <путь>`: тот путь с запятой
+/// разбирает как свои параметры и вместо файла молча открывает «Документы».
+#[cfg(windows)]
+fn open_in_system(path: &Path) -> std::io::Result<()> {
+    use windows::{
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        core::{HSTRING, PCWSTR},
+    };
+    let file = HSTRING::from(path.as_os_str());
+    let r = unsafe { ShellExecuteW(None, PCWSTR::null(), &file, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    // успех — значение больше 32, иначе система уже записала код ошибки
+    if r.0 as usize > 32 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
 
 /// Путь для показа: домашняя папка сокращена до `~`.
@@ -922,6 +936,14 @@ mod tests {
     #[test]
     fn copy_path_of_missing_file_is_error() {
         assert!(copy_path(Path::new("/нет/такого.png")).is_err());
+    }
+
+    // explorer на любой сбой молча открывал «Документы» и ошибки не возвращал
+    #[cfg(windows)]
+    #[test]
+    fn open_in_system_reports_missing_file() {
+        let dir = crate::files::tests::tmp("open-missing");
+        assert!(open_in_system(&dir.join("нет,такого.mp4")).is_err());
     }
 
     #[test]
