@@ -740,6 +740,61 @@ pub fn toast(text: String) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Цифра отсчёта перед записью видео: 5, 4, 3, 2, 1 — по секунде каждая, потом `None`.
+fn countdown_digit(elapsed_ms: u128) -> Option<u32> {
+    (elapsed_ms < 5000).then(|| 5 - (elapsed_ms / 1000) as u32)
+}
+
+/// Отсчёт перед записью видео: окошко с цифрой по центру экрана, закрывается само.
+pub fn countdown() -> Result<(), Box<dyn Error>> {
+    const SIZE: [f32; 2] = [120.0, 120.0];
+    let (cx, cy) = cursor_pos();
+    let mut vb = egui::ViewportBuilder::default()
+        .with_decorations(false)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_active(false) // человек в это время убирает лишнее с экрана — фокус не трогаем
+        .with_resizable(false)
+        .with_inner_size(SIZE);
+    if let Ok(m) = xcap::Monitor::from_point(cx, cy) {
+        // xcap на macOS отдаёт экран уже в логических точках, на Windows — в пикселях
+        let s = if cfg!(target_os = "macos") { 1.0 } else { m.scale_factor()? };
+        let (x, y, w, h) = (m.x()? as f32, m.y()? as f32, m.width()? as f32, m.height()? as f32);
+        vb = vb.with_position([(x + w / 2.0) / s - SIZE[0] / 2.0, (y + h / 2.0) / s - SIZE[1] / 2.0]);
+    }
+
+    struct Countdown(std::time::Instant);
+    impl eframe::App for Countdown {
+        fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+            let rect = ui.ctx().content_rect();
+            ui.painter().rect_filled(rect, 0, Color32::from_rgb(32, 32, 32));
+            match countdown_digit(self.0.elapsed().as_millis()) {
+                Some(n) => {
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        n,
+                        egui::FontId::proportional(72.0),
+                        Color32::WHITE,
+                    );
+                }
+                None => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        }
+    }
+    eframe::run_native(
+        "screenshotter",
+        eframe::NativeOptions {
+            viewport: vb,
+            event_loop_builder: no_dock(false),
+            ..Default::default()
+        },
+        Box::new(|_| Ok(Box::new(Countdown(std::time::Instant::now())))),
+    )?;
+    Ok(())
+}
+
 /// Делает прозрачным всё, что лежит за пределами окна в `shape`. Форма другого размера
 /// (окно частично за краем экрана) не применяется.
 fn cut_shape(out: &mut image::RgbaImage, shape: &image::RgbaImage) {
@@ -759,6 +814,15 @@ fn cut_shape(out: &mut image::RgbaImage, shape: &image::RgbaImage) {
 mod tests {
     use super::*;
     use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn countdown_digit_goes_from_5_to_1_then_ends() {
+        assert_eq!(countdown_digit(0), Some(5));
+        assert_eq!(countdown_digit(999), Some(5));
+        assert_eq!(countdown_digit(1000), Some(4));
+        assert_eq!(countdown_digit(4999), Some(1));
+        assert_eq!(countdown_digit(5000), None);
+    }
 
     #[test]
     fn cut_shape_makes_pixels_outside_window_transparent() {
