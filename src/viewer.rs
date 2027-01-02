@@ -576,31 +576,34 @@ impl Viewer {
                 });
             });
             ui.add_space(4.0);
-        });
-
-        egui::Panel::bottom("single-bottom").show(ui, |ui| {
-            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let mac = cfg!(target_os = "macos");
-                ui.selectable_value(tool, Tool::Arrow, "Стрелка");
-                ui.selectable_value(tool, Tool::Frame, "Рамка");
-                ui.selectable_value(tool, Tool::Fill, "Закрасить");
+                marks::tool_buttons(ui, tool);
                 ui.separator();
-                if ui.add_enabled(marked, egui::Button::new("Отменить")).on_hover_text(if mac { "⌘Z" } else { "Ctrl+Z" }).clicked() {
+                if ui.add_enabled(marked, egui::Button::new("↩ Отменить")).on_hover_text(if mac { "⌘Z" } else { "Ctrl+Z" }).clicked() {
                     act = Some(Act::Undo);
                 }
                 ui.separator();
                 let (label, hint) = if marked {
-                    ("Готово", "Enter — в новый файл и в буфер")
+                    ("✔ Готово", "Enter — в новый файл и в буфер")
                 } else {
-                    ("Копировать картинку", if mac { "⌘C" } else { "Ctrl+C" })
+                    ("📋 Копировать картинку", if mac { "⌘C" } else { "Ctrl+C" })
                 };
                 if ui.button(label).on_hover_text(hint).clicked() {
                     act = Some(copy_or_done);
                 }
-                if ui.button("Копировать путь").on_hover_text(if mac { "⌘⇧C" } else { "Ctrl+Shift+C" }).clicked() {
+                if ui.button("📋 Копировать путь").on_hover_text(if mac { "⌘⇧C" } else { "Ctrl+Shift+C" }).clicked() {
                     act = Some(Act::CopyPath);
                 }
+            });
+            ui.add_space(6.0);
+        });
+
+        // внизу — только итог последнего действия
+        egui::Panel::bottom("single-bottom").show(ui, |ui| {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(""); // держит высоту строки, пока сообщения нет
                 status_ui(ui, &status);
             });
             ui.add_space(6.0);

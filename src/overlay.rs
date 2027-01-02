@@ -488,18 +488,16 @@ impl eframe::App for Overlay {
                     .show(&ctx, |ui| {
                         egui::Frame::popup(ui.style()).show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.selectable_value(&mut self.tool, Tool::Arrow, "Стрелка");
-                                ui.selectable_value(&mut self.tool, Tool::Frame, "Рамка");
-                                ui.selectable_value(&mut self.tool, Tool::Fill, "Закрасить");
+                                marks::tool_buttons(ui, &mut self.tool);
                                 ui.separator();
-                                if ui.button("Отменить").on_hover_text(if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }).clicked() {
+                                if ui.button("↩ Отменить").on_hover_text(if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }).clicked() {
                                     self.marks.pop();
                                 }
                                 ui.separator();
-                                if ui.button("Готово").on_hover_text("Enter — в буфер и в файл").clicked() {
+                                if ui.button("✔ Готово").on_hover_text("Enter — в буфер и в файл").clicked() {
                                     done = Some(sel);
                                 }
-                                if ui.button("Закрыть").on_hover_text("Esc").clicked() {
+                                if ui.button("✖ Закрыть").on_hover_text("Esc").clicked() {
                                     close = true;
                                 }
                             });

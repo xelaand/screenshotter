@@ -12,6 +12,15 @@ pub enum Tool {
     Fill,
 }
 
+/// Кнопки выбора инструмента; выбранная подсвечена.
+pub fn tool_buttons(ui: &mut egui::Ui, tool: &mut Tool) {
+    for (t, label) in [(Tool::Arrow, "↗ Стрелка"), (Tool::Frame, "⬜ Рамка"), (Tool::Fill, "⬛ Закрасить")] {
+        if ui.add(egui::Button::new(label).selected(*tool == t)).clicked() {
+            *tool = t;
+        }
+    }
+}
+
 /// Одна пометка; в чьих координатах — решает тот, кто её хранит.
 #[derive(Clone, Copy)]
 pub struct Mark {
