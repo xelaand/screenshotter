@@ -9,24 +9,10 @@ use eframe::egui::{
     self, Color32, Key, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
 };
 
-use crate::config;
-
-const RED: Color32 = Color32::from_rgb(230, 30, 30);
-const LINE: f32 = 3.0; // толщина линий в экранных точках
-
-#[derive(Clone, Copy, PartialEq)]
-enum Tool {
-    Arrow,
-    Frame,
-    Fill,
-}
-
-/// Одна пометка; координаты в экранных точках окна.
-struct Mark {
-    tool: Tool,
-    a: Pos2,
-    b: Pos2,
-}
+use crate::{
+    config,
+    marks::{self, Mark, Tool},
+};
 
 enum Phase {
     Select,
@@ -268,56 +254,7 @@ impl Overlay {
             cut_shape(&mut out, shape);
         }
 
-        {
-            use tiny_skia as ts;
-            let mut pm = ts::PixmapMut::from_bytes(&mut out, w, h).ok_or("пустой снимок")?;
-            let id = ts::Transform::identity();
-            let mut red = ts::Paint::default();
-            red.set_color_rgba8(RED.r(), RED.g(), RED.b(), 255);
-            red.anti_alias = true;
-            let mut black = ts::Paint::default();
-            black.set_color_rgba8(0, 0, 0, 255);
-            let stroke = ts::Stroke {
-                width: LINE * k,
-                ..Default::default()
-            };
-            let px = |p: Pos2| pos2(p.x * k - x0 as f32, p.y * k - y0 as f32);
-
-            for m in &self.marks {
-                let (a, b) = (px(m.a), px(m.b));
-                let rect = ts::Rect::from_ltrb(a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y));
-                match m.tool {
-                    Tool::Arrow => {
-                        let Some((end, head)) = arrow(a, b, k) else { continue };
-                        let mut pb = ts::PathBuilder::new();
-                        pb.move_to(a.x, a.y);
-                        pb.line_to(end.x, end.y);
-                        if let Some(p) = pb.finish() {
-                            pm.stroke_path(&p, &red, &stroke, id, None);
-                        }
-                        let mut pb = ts::PathBuilder::new();
-                        pb.move_to(head[0].x, head[0].y);
-                        pb.line_to(head[1].x, head[1].y);
-                        pb.line_to(head[2].x, head[2].y);
-                        pb.close();
-                        if let Some(p) = pb.finish() {
-                            pm.fill_path(&p, &red, ts::FillRule::Winding, id, None);
-                        }
-                    }
-                    Tool::Frame => {
-                        if let Some(r) = rect {
-                            let p = ts::PathBuilder::from_rect(r);
-                            pm.stroke_path(&p, &red, &stroke, id, None);
-                        }
-                    }
-                    Tool::Fill => {
-                        if let Some(r) = rect {
-                            pm.fill_rect(r, &black, id, None);
-                        }
-                    }
-                }
-            }
-        }
+        marks::bake(&mut out, &self.marks, |p| pos2(p.x * k - x0 as f32, p.y * k - y0 as f32), k);
 
         let dir = config::folder();
         std::fs::create_dir_all(&dir)?;
@@ -332,38 +269,6 @@ impl Overlay {
             bytes: Cow::Borrowed(out.as_raw()),
         })?;
         Ok(path)
-    }
-}
-
-/// Геометрия стрелки: конец древка и треугольник наконечника. `s` — масштаб.
-fn arrow(a: Pos2, b: Pos2, s: f32) -> Option<(Pos2, [Pos2; 3])> {
-    let v = b - a;
-    let len = v.length();
-    if len < 2.0 {
-        return None;
-    }
-    let dir = v / len;
-    let l = (16.0 * s).min(len * 0.6);
-    let base = b - dir * l;
-    let n = vec2(-dir.y, dir.x) * (l * 0.45);
-    Some((base, [b, base + n, base - n]))
-}
-
-fn paint_mark(p: &egui::Painter, m: &Mark) {
-    let rect = Rect::from_two_pos(m.a, m.b);
-    match m.tool {
-        Tool::Arrow => {
-            if let Some((end, head)) = arrow(m.a, m.b, 1.0) {
-                p.line_segment([m.a, end], Stroke::new(LINE, RED));
-                p.add(egui::Shape::convex_polygon(head.to_vec(), RED, Stroke::NONE));
-            }
-        }
-        Tool::Frame => {
-            p.rect_stroke(rect, 0, Stroke::new(LINE, RED), StrokeKind::Middle);
-        }
-        Tool::Fill => {
-            p.rect_filled(rect, 0, Color32::BLACK);
-        }
     }
 }
 
@@ -546,7 +451,7 @@ impl eframe::App for Overlay {
                 dim_around(&painter, screen, sel);
                 let clip = painter.with_clip_rect(sel);
                 for m in &self.marks {
-                    paint_mark(&clip, m);
+                    marks::paint(&clip, m, 1.0);
                 }
 
                 if resp.drag_started_by(PointerButton::Primary) {
@@ -558,7 +463,7 @@ impl eframe::App for Overlay {
                         a,
                         b: sel.clamp(p),
                     };
-                    paint_mark(&clip, &m);
+                    marks::paint(&clip, &m, 1.0);
                     if resp.drag_stopped() {
                         self.drag = None;
                         self.marks.push(m);

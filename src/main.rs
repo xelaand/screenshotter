@@ -3,6 +3,7 @@
 mod config;
 #[cfg(target_os = "macos")]
 mod mac;
+mod marks;
 mod overlay;
 mod regions;
 #[cfg(windows)]
