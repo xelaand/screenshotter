@@ -53,6 +53,34 @@ fn regular_app() -> Option<eframe::EventLoopBuilderHook> {
     None
 }
 
+/// Значок в заголовке окна — тот же, что у exe. Без этого Windows рисует там
+/// свой значок «программа», хотя в панели задач значок правильный.
+#[cfg(windows)]
+fn set_title_icon(cc: &eframe::CreationContext<'_>) {
+    use windows::{
+        Win32::{
+            Foundation::{HINSTANCE, HWND, LPARAM, WPARAM},
+            UI::WindowsAndMessaging::{
+                GWLP_HINSTANCE, GetSystemMetrics, GetWindowLongPtrW, ICON_SMALL, IMAGE_ICON, LR_SHARED, LoadImageW,
+                SM_CXSMICON, SM_CYSMICON, SendMessageW, WM_SETICON,
+            },
+        },
+        core::PCWSTR,
+    };
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = cc.window_handle() else { return };
+    let RawWindowHandle::Win32(w) = handle.as_raw() else { return };
+    unsafe {
+        let hwnd = HWND(w.hwnd.get() as *mut _);
+        let exe = HINSTANCE(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE) as *mut _);
+        // значок встроен в exe под номером 1 (см. build.rs)
+        let (cx, cy) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
+        if let Ok(icon) = LoadImageW(Some(exe), PCWSTR(std::ptr::without_provenance(1)), IMAGE_ICON, cx, cy, LR_SHARED) {
+            SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(icon.0 as isize)));
+        }
+    }
+}
+
 /// Трей пишет строку в наш stdin, когда окно просят открыть повторно:
 /// разворачиваемся и выходим вперёд. Конец stdin (трей вышел) окно не закрывает.
 fn raise_on_request(ctx: egui::Context) {
@@ -158,16 +186,17 @@ fn status_ui(ui: &mut egui::Ui, status: &Option<Status>) {
     });
 }
 
-/// Открывает файл программой по умолчанию (видео — системным проигрывателем).
+/// Открывает файл программой по умолчанию (видео — системным проигрывателем),
+/// папку — в Finder или Проводнике.
 #[cfg(not(windows))]
-fn open_in_system(path: &Path) -> std::io::Result<()> {
+pub fn open_in_system(path: &Path) -> std::io::Result<()> {
     std::process::Command::new("open").arg(path).spawn().map(drop)
 }
 
 /// На Windows — через оболочку, а не `explorer <путь>`: тот путь с запятой
 /// разбирает как свои параметры и вместо файла молча открывает «Документы».
 #[cfg(windows)]
-fn open_in_system(path: &Path) -> std::io::Result<()> {
+pub fn open_in_system(path: &Path) -> std::io::Result<()> {
     use windows::{
         Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
         core::{HSTRING, PCWSTR},
@@ -344,6 +373,8 @@ struct Viewer {
 
 impl Viewer {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        #[cfg(windows)]
+        set_title_icon(cc);
         let test = std::env::var("SHOT_TEST").ok();
         if test.is_none() {
             raise_on_request(cc.egui_ctx.clone());
