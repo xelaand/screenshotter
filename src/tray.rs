@@ -15,7 +15,7 @@ use winit::{
     window::WindowId,
 };
 
-use crate::{config, update};
+use crate::{config, lang::{self, t}, update};
 
 /// A menu item label with the Ctrl+Alt+key shortcut, written the way this system writes it.
 fn label(text: &str, key: char) -> String {
@@ -29,9 +29,9 @@ fn label(text: &str, key: char) -> String {
 fn tooltip(recording: bool) -> String {
     let keys = |k| if cfg!(target_os = "macos") { format!("⌃⌥{k}") } else { format!("Ctrl+Alt+{k}") };
     if recording {
-        format!("Идёт запись — {}, чтобы остановить", keys('R'))
+        t("Идёт запись — {}, чтобы остановить", "Recording — {} to stop").replace("{}", &keys('R'))
     } else {
-        format!("Скриншот — клик или {}", keys('S'))
+        t("Скриншот — клик или {}", "Screenshot — click or {}").replace("{}", &keys('S'))
     }
 }
 
@@ -44,7 +44,7 @@ fn has_video() -> bool {
 }
 
 fn video_label(recording: bool) -> String {
-    label(if recording { "Остановить запись" } else { "Записать видео" }, 'R')
+    label(if recording { t("Остановить запись", "Stop recording") } else { t("Записать видео", "Record video") }, 'R')
 }
 
 enum Ev {
@@ -144,29 +144,31 @@ impl ApplicationHandler<Ev> for App {
         }
         let menu = Menu::new();
         let _ = menu.append_items(&[
-            &MenuItem::with_id("shot", label("Скриншот", 'S'), true, None),
+            &MenuItem::with_id("shot", label(t("Скриншот", "Screenshot"), 'S'), true, None),
             // the setting is stored as "editor enabled", so the checkmark is its negation
-            &CheckMenuItem::with_id("editor", "Без пометок — сразу в буфер", true, !config::flag("editor"), None),
+            &CheckMenuItem::with_id("editor", t("Без пометок — сразу в буфер", "No marks — straight to the clipboard"), true, !config::flag("editor"), None),
             &PredefinedMenuItem::separator(),
         ]);
         if has_video() {
             let video = MenuItem::with_id("video", video_label(false), true, None);
             let _ = menu.append_items(&[
                 &video,
-                &CheckMenuItem::with_id("mic", "Писать микрофон", true, config::flag("mic"), None),
-                &CheckMenuItem::with_id("sys", "Писать звук системы", true, config::flag("sys"), None),
+                &CheckMenuItem::with_id("mic", t("Писать микрофон", "Record microphone"), true, config::flag("mic"), None),
+                &CheckMenuItem::with_id("sys", t("Писать звук системы", "Record system sound"), true, config::flag("sys"), None),
             ]);
             self.video_item = Some(video);
         }
         let _ = menu.append_items(&[
             &PredefinedMenuItem::separator(),
-            &MenuItem::with_id("view", label("Просмотр снимков", 'V'), true, None),
-            &MenuItem::with_id("open", "Открыть папку", true, None),
-            &MenuItem::with_id("folder", "Выбрать папку…", true, None),
+            &MenuItem::with_id("view", label(t("Просмотр снимков", "View screenshots"), 'V'), true, None),
+            &MenuItem::with_id("open", t("Открыть папку", "Open folder"), true, None),
+            &MenuItem::with_id("folder", t("Выбрать папку…", "Choose folder…"), true, None),
             &PredefinedMenuItem::separator(),
             // a greyed-out line: it only shows the version
-            &MenuItem::new(concat!("Версия ", env!("CARGO_PKG_VERSION")), false, None),
-            &MenuItem::with_id("quit", "Выход", true, None),
+            // switches to the other language; named in that language so that it can be found
+            &MenuItem::with_id("lang", t("English", "Русский"), true, None),
+            &MenuItem::new(format!("{} {}", t("Версия", "Version"), env!("CARGO_PKG_VERSION")), false, None),
+            &MenuItem::with_id("quit", t("Выход", "Quit"), true, None),
         ]);
         let builder = TrayIconBuilder::new()
             .with_menu(Box::new(menu.clone()))
@@ -233,18 +235,18 @@ impl ApplicationHandler<Ev> for App {
             }
             Ev::Update(v) => {
                 if self.update_item.is_none() {
-                    let item = MenuItem::with_id("update", format!("Обновить до {v}"), true, None);
+                    let item = MenuItem::with_id("update", t("Обновить до {}", "Update to {}").replace("{}", &v), true, None);
                     if let Some(m) = &self.menu {
                         let _ = m.prepend_items(&[&item, &PredefinedMenuItem::separator()]);
                     }
                     self.update_item = Some(item);
                     let _ = spawn("toast")
-                        .and_then(|mut c| c.arg(format!("Есть обновление {v} — в меню значка")).spawn());
+                        .and_then(|mut c| c.arg(t("Есть обновление {} — в меню значка", "Update {} is available — see the icon menu").replace("{}", &v)).spawn());
                 }
             }
             Ev::UpdateFailed => {
                 if let Some(i) = &self.update_item {
-                    i.set_text("Обновить (повторить)");
+                    i.set_text(t("Обновить (повторить)", "Update (retry)"));
                     i.set_enabled(true);
                 }
             }
@@ -253,7 +255,7 @@ impl ApplicationHandler<Ev> for App {
                 // install only on click: download the installer and make way for it
                 "update" => {
                     if let Some(i) = &self.update_item {
-                        i.set_text("Обновление скачивается…");
+                        i.set_text(t("Обновление скачивается…", "Downloading the update…"));
                         i.set_enabled(false);
                     }
                     let proxy = self.proxy.clone();
@@ -263,7 +265,7 @@ impl ApplicationHandler<Ev> for App {
                         }
                         Err(e) => {
                             rfd::MessageDialog::new()
-                                .set_title("Обновление не установлено")
+                                .set_title(t("Обновление не установлено", "The update was not installed"))
                                 .set_description(e.to_string())
                                 .show();
                             let _ = proxy.send_event(Ev::UpdateFailed);
@@ -293,6 +295,13 @@ impl ApplicationHandler<Ev> for App {
                     {
                         config::set_folder(&dir);
                     }
+                }
+                // the menu is built once, so after a switch the tray starts itself anew
+                "lang" => {
+                    lang::switch();
+                    self.video_stdin = None; // a recording in progress finishes by itself
+                    let _ = spawn("restart").and_then(|mut c| c.spawn());
+                    el.exit();
                 }
                 "quit" => {
                     self.video_stdin = None; // the recording, if running, will finish by itself

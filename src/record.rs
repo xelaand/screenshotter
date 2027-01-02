@@ -188,7 +188,7 @@ fn open(dev: &cpal::Device, cfg: cpal::SupportedStreamConfig) -> Option<(cpal::S
         pos: 0.0,
         prev: [0.0; 2],
     };
-    let err = |e| eprintln!("звук: {e}");
+    let err = |e| eprintln!("audio: {e}");
     let stream = match cfg.sample_format() {
         cpal::SampleFormat::F32 => dev.build_input_stream(
             cfg.config(),
@@ -228,7 +228,7 @@ fn mix(enc: Enc, stop: Arc<AtomicBool>, mic: bool, sys: bool) {
             sources.extend(d.default_output_config().ok().and_then(|c| open(&d, c)));
         }
     }
-    eprintln!("источников звука: {}", sources.len());
+    eprintln!("audio sources: {}", sources.len());
 
     const LAG: u64 = RATE as u64 * 60 / 1000; // 60 ms of slack for uneven delivery
     let t0 = Instant::now();

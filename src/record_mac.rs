@@ -23,7 +23,7 @@ use objc2_screen_capture_kit::{
     SCShareableContent, SCStream, SCStreamConfiguration, SCStreamDelegate,
 };
 
-use crate::{config, overlay::Target};
+use crate::{config, lang::t, overlay::Target};
 
 const FPS: i32 = 30;
 const WAIT: Duration = Duration::from_secs(15); // how long we wait for the system to reply
@@ -119,7 +119,7 @@ fn outcome(finalized: bool, failure: Option<String>) -> Result<(), String> {
     if finalized {
         Ok(())
     } else {
-        Err(failure.unwrap_or_else(|| "файл не дописан".into()))
+        Err(failure.unwrap_or_else(|| t("файл не дописан", "the file was not finished").into()))
     }
 }
 
@@ -137,11 +137,11 @@ fn content() -> Result<Retained<SCShareableContent>, Box<dyn Error>> {
     let done = RcBlock::new(move |c: *mut SCShareableContent, e: *mut NSError| {
         let res = unsafe { Retained::retain(c) }
             .map(FromSystem)
-            .ok_or_else(|| err_text(e).unwrap_or_else(|| "система не дала список окон".into()));
+            .ok_or_else(|| err_text(e).unwrap_or_else(|| t("система не дала список окон", "the system did not return the window list").into()));
         let _ = tx.send(res);
     });
     unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&done) };
-    Ok(rx.recv_timeout(WAIT).map_err(|_| "система не ответила")??.0)
+    Ok(rx.recv_timeout(WAIT).map_err(|_| t("система не ответила", "the system did not respond"))??.0)
 }
 
 fn filter(target: Target) -> Result<Retained<SCContentFilter>, Box<dyn Error>> {
@@ -153,7 +153,7 @@ fn filter(target: Target) -> Result<Retained<SCContentFilter>, Box<dyn Error>> {
                     .windows()
                     .iter()
                     .find(|w| w.windowID() == id)
-                    .ok_or("окно уже закрыто")?;
+                    .ok_or(t("окно уже закрыто", "the window is already closed"))?;
                 Ok(SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &win))
             }
             Target::Monitor(x, y) => {
@@ -166,7 +166,7 @@ fn filter(target: Target) -> Result<Retained<SCContentFilter>, Box<dyn Error>> {
                     .iter()
                     .find(at)
                     .or_else(|| displays.iter().next())
-                    .ok_or("экран не найден")?;
+                    .ok_or(t("экран не найден", "screen not found"))?;
                 Ok(SCContentFilter::initWithDisplay_excludingWindows(
                     SCContentFilter::alloc(),
                     &display,
@@ -191,7 +191,7 @@ fn confirmed(
     match rx.recv_timeout(wait) {
         Ok(None) => Ok(()),
         Ok(Some(e)) => Err(format!("{what}: {e}").into()),
-        Err(_) => Err(format!("{what}: система не ответила").into()),
+        Err(_) => Err(format!("{what}: {}", t("система не ответила", "the system did not respond")).into()),
     }
 }
 
@@ -199,7 +199,7 @@ fn confirmed(
 /// Returns the file path.
 pub fn run(target: Target, mic: bool, sys: bool) -> Result<PathBuf, Box<dyn Error>> {
     if !crate::mac::video_supported() {
-        return Err("запись видео работает с macOS 15".into());
+        return Err(t("запись видео работает с macOS 15", "video recording requires macOS 15").into());
     }
     let dir = config::folder();
     std::fs::create_dir_all(&dir)?;
@@ -256,7 +256,7 @@ pub fn run(target: Target, mic: bool, sys: bool) -> Result<PathBuf, Box<dyn Erro
             .map_err(|e| e.localizedDescription().to_string())?;
         (stream, output)
     };
-    confirmed("запись не началась", START_WAIT, |done| unsafe {
+    confirmed(t("запись не началась", "recording did not start"), START_WAIT, |done| unsafe {
         stream.startCaptureWithCompletionHandler(Some(done))
     })?;
 
@@ -280,7 +280,7 @@ pub fn run(target: Target, mic: bool, sys: bool) -> Result<PathBuf, Box<dyn Erro
     if failure.is_none() && !finished {
         // removing the output is an explicit command to the system to finish writing the file
         let _ = unsafe { stream.removeRecordingOutput_error(&output) };
-        let _ = confirmed("запись не остановилась", WAIT, |done| unsafe {
+        let _ = confirmed(t("запись не остановилась", "recording did not stop"), WAIT, |done| unsafe {
             stream.stopCaptureWithCompletionHandler(Some(done))
         });
     }

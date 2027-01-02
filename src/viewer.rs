@@ -12,6 +12,7 @@ use eframe::egui::{self, Align, Color32, Key, Layout, PointerButton, Pos2, Rect,
 use crate::{
     config,
     files::{self, Entry},
+    lang::t,
     marks::{self, Mark, Tool},
     thumbs::{self, Thumb, Thumbs},
 };
@@ -150,7 +151,7 @@ fn copy_image(path: &Path) -> Result<(), Box<dyn Error>> {
 fn copy_path(path: &Path) -> Result<(), Box<dyn Error>> {
     // nobody needs a path to a file that no longer exists
     if !path.exists() {
-        return Err("файла больше нет".into());
+        return Err(t("файла больше нет", "the file no longer exists").into());
     }
     arboard::Clipboard::new()?.set_text(path.to_string_lossy())?;
     Ok(())
@@ -438,9 +439,9 @@ impl Viewer {
     /// most likely the file was removed from outside.
     fn report(&mut self, r: Result<(), Box<dyn Error>>) {
         match r {
-            Ok(()) => self.say("Скопировано"),
+            Ok(()) => self.say(t("Скопировано", "Copied")),
             Err(e) => {
-                self.fail(format!("Не скопировано: {e}"));
+                self.fail(format!("{}: {e}", t("Не скопировано", "Not copied")));
                 self.rescan();
             }
         }
@@ -454,7 +455,7 @@ impl Viewer {
                 if e.video {
                     self.sel = Some(i);
                     if let Err(err) = open_in_system(&e.path) {
-                        self.fail(format!("Не открылось: {err}"));
+                        self.fail(format!("{}: {err}", t("Не открылось", "Could not open")));
                     }
                 } else {
                     match Single::open(ctx, &e.path) {
@@ -464,7 +465,7 @@ impl Viewer {
                         }
                         // the selection stays on the same file: that is the one open, if any is
                         Err(err) => {
-                            self.fail(format!("Не открылось: {err}"));
+                            self.fail(format!("{}: {err}", t("Не открылось", "Could not open")));
                             self.rescan();
                         }
                     }
@@ -521,15 +522,15 @@ impl Viewer {
         match save_marked(&s.img, &s.marks, ctx.pixels_per_point(), &dir) {
             Ok((path, out)) => {
                 match set_clipboard_image(&out) {
-                    Ok(()) => self.say("Скопировано"),
-                    Err(e) => self.fail(format!("Сохранено, но не скопировано: {e}")),
+                    Ok(()) => self.say(t("Скопировано", "Copied")),
+                    Err(e) => self.fail(format!("{}: {e}", t("Сохранено, но не скопировано", "Saved, but not copied"))),
                 }
-                eprintln!("сохранено: {}", path.display());
+                eprintln!("saved: {}", path.display());
                 self.rescan();
                 self.sel = reselect(Some(&path), &self.entries);
                 self.open = Some(Single::new(ctx, path, out));
             }
-            Err(e) => self.fail(format!("Не сохранено: {e}")),
+            Err(e) => self.fail(format!("{}: {e}", t("Не сохранено", "Not saved"))),
         }
     }
 
@@ -557,7 +558,7 @@ impl Viewer {
         }
 
         let images = |e: &[Entry]| e.iter().filter(|e| !e.video).count();
-        let counter = self.sel.map(|i| format!("{} из {}", images(&self.entries[..=i]), images(&self.entries)));
+        let counter = self.sel.map(|i| format!("{} {} {}", images(&self.entries[..=i]), t("из", "of"), images(&self.entries)));
         let status = self.status.clone();
         let tool = &mut self.tool;
         let Some(s) = &mut self.open else { return act };
@@ -565,7 +566,7 @@ impl Viewer {
         egui::Panel::top("single-top").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                if ui.button("⬅ Назад").on_hover_text("Esc").clicked() {
+                if ui.button(t("⬅ Назад", "⬅ Back")).on_hover_text("Esc").clicked() {
                     act = Some(Act::Back);
                 }
                 ui.label(s.path.file_name().unwrap_or_default().to_string_lossy());
@@ -580,19 +581,19 @@ impl Viewer {
                 let mac = cfg!(target_os = "macos");
                 marks::tool_buttons(ui, tool);
                 ui.separator();
-                if ui.add_enabled(marked, egui::Button::new("↩ Отменить")).on_hover_text(if mac { "⌘Z" } else { "Ctrl+Z" }).clicked() {
+                if ui.add_enabled(marked, egui::Button::new(t("↩ Отменить", "↩ Undo"))).on_hover_text(if mac { "⌘Z" } else { "Ctrl+Z" }).clicked() {
                     act = Some(Act::Undo);
                 }
                 ui.separator();
                 let (label, hint) = if marked {
-                    ("✔ Готово", "Enter — в новый файл и в буфер")
+                    (t("✔ Готово", "✔ Done"), t("Enter — в новый файл и в буфер", "Enter — to a new file and to the clipboard"))
                 } else {
-                    ("📋 Копировать картинку", if mac { "⌘C" } else { "Ctrl+C" })
+                    (t("📋 Копировать картинку", "📋 Copy picture"), if mac { "⌘C" } else { "Ctrl+C" })
                 };
                 if ui.button(label).on_hover_text(hint).clicked() {
                     act = Some(copy_or_done);
                 }
-                if ui.button("📋 Копировать путь").on_hover_text(if mac { "⌘⇧C" } else { "Ctrl+Shift+C" }).clicked() {
+                if ui.button(t("📋 Копировать путь", "📋 Copy path")).on_hover_text(if mac { "⌘⇧C" } else { "Ctrl+Shift+C" }).clicked() {
                     act = Some(Act::CopyPath);
                 }
             });
@@ -646,7 +647,7 @@ impl Viewer {
     /// Thumbnail grid or list; returns what the person did.
     fn browse(&mut self, ui: &mut egui::Ui) -> Option<Act> {
         if self.entries.is_empty() {
-            ui.centered_and_justified(|ui| ui.label("Снимков пока нет"));
+            ui.centered_and_justified(|ui| ui.label(t("Снимков пока нет", "No screenshots yet")));
             return None;
         }
         let mut act = None;
@@ -685,7 +686,7 @@ impl Viewer {
                         } else {
                             let pic = Rect::from_min_size(rect.min + vec2(8.0, 4.0), vec2(56.0, 36.0));
                             paint_thumb(ui.painter(), pic, self.thumbs.get(e), e.video);
-                            let date = chrono::DateTime::<chrono::Local>::from(e.modified).format("%d.%m.%Y %H:%M");
+                            let date = chrono::DateTime::<chrono::Local>::from(e.modified).format(t("%d.%m.%Y %H:%M", "%Y-%m-%d %H:%M"));
                             let right = rect.max.x - 12.0;
                             let color = ui.visuals().text_color();
                             let font = egui::FontId::proportional(13.0);
@@ -751,8 +752,8 @@ impl eframe::App for Viewer {
                 ui.label(short(&self.dir));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let was = self.grid;
-                    ui.selectable_value(&mut self.grid, true, "Эскизы");
-                    ui.selectable_value(&mut self.grid, false, "Список");
+                    ui.selectable_value(&mut self.grid, true, t("Эскизы", "Thumbnails"));
+                    ui.selectable_value(&mut self.grid, false, t("Список", "List"));
                     if was != self.grid {
                         self.reveal = true;
                         if self.test.is_none() {
@@ -769,11 +770,11 @@ impl eframe::App for Viewer {
             ui.horizontal(|ui| {
                 let (any, image) = (self.selected().is_some(), self.selected().is_some_and(|e| !e.video));
                 let keys = |k: &str| if cfg!(target_os = "macos") { format!("⌘{k}") } else { format!("Ctrl+{k}") };
-                if ui.add_enabled(image, egui::Button::new("Копировать картинку")).on_hover_text(keys("C")).clicked() {
+                if ui.add_enabled(image, egui::Button::new(t("Копировать картинку", "Copy picture"))).on_hover_text(keys("C")).clicked() {
                     act = Some(Act::CopyImage);
                 }
                 let path_keys = if cfg!(target_os = "macos") { "⌘⇧C".to_string() } else { keys("Shift+C") };
-                if ui.add_enabled(any, egui::Button::new("Копировать путь")).on_hover_text(path_keys).clicked() {
+                if ui.add_enabled(any, egui::Button::new(t("Копировать путь", "Copy path"))).on_hover_text(path_keys).clicked() {
                     act = Some(Act::CopyPath);
                 }
                 status_ui(ui, &self.status);

@@ -2,6 +2,8 @@
 
 use std::{io, process::Command};
 
+use crate::lang::t;
+
 const REPO: &str = "xelaand/screenshotter";
 
 fn curl() -> Command {
@@ -70,7 +72,7 @@ pub fn install() -> io::Result<()> {
     let app = std::env::current_exe()
         .ok()
         .and_then(|exe| bundle_of(&exe))
-        .ok_or_else(|| io::Error::other("обновляется только приложение из папки «Программы»"))?;
+        .ok_or_else(|| io::Error::other(t("обновляется только приложение из папки «Программы»", "only an app in the Applications folder can be updated")))?;
 
     let tmp = std::env::temp_dir().join(format!("screenshotter-update-{}", std::process::id()));
     let (dmg, disk) = (tmp.join("Screenshotter.dmg"), tmp.join("disk"));
@@ -79,7 +81,7 @@ pub fn install() -> io::Result<()> {
         curl().args(["-m", "300", "-o"]).arg(&dmg).arg(format!(
             "https://github.com/{REPO}/releases/latest/download/Screenshotter.dmg"
         )),
-        "не удалось скачать обновление",
+        t("не удалось скачать обновление", "failed to download the update"),
     )?;
 
     // We put the new version next to the old one, not straight in its place:
@@ -88,16 +90,16 @@ pub fn install() -> io::Result<()> {
     let _ = std::fs::remove_dir_all(&new);
     run(
         Command::new("hdiutil").args(["attach", "-nobrowse", "-readonly", "-mountpoint"]).arg(&disk).arg(&dmg),
-        "не удалось открыть скачанный образ",
+        t("не удалось открыть скачанный образ", "failed to open the downloaded image"),
     )?;
     let copied = run(
         Command::new("ditto").arg(disk.join("Screenshotter.app")).arg(&new),
-        "не удалось скопировать новую версию (нет прав на папку с программой?)",
+        t("не удалось скопировать новую версию (нет прав на папку с программой?)", "failed to copy the new version (no write access to the app's folder?)"),
     );
     let _ = Command::new("hdiutil").arg("detach").arg(&disk).arg("-force").output();
     let _ = std::fs::remove_dir_all(&tmp);
     copied.and_then(|_| {
-        run(Command::new("codesign").args(["--verify", "--deep"]).arg(&new), "скачанная версия повреждена")
+        run(Command::new("codesign").args(["--verify", "--deep"]).arg(&new), t("скачанная версия повреждена", "the downloaded version is damaged"))
     })
     .inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&new);
@@ -130,7 +132,7 @@ pub fn install() -> io::Result<()> {
         .status()?
         .success();
     if !ok {
-        return Err(io::Error::other("не удалось скачать обновление"));
+        return Err(io::Error::other(t("не удалось скачать обновление", "failed to download the update")));
     }
     Command::new(setup)
         .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])

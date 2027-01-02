@@ -4,6 +4,7 @@ mod config;
 #[cfg(target_os = "macos")]
 mod mac;
 mod files;
+mod lang;
 mod marks;
 mod overlay;
 mod regions;
@@ -20,6 +21,8 @@ mod viewer;
 // No arguments — the tray icon. The tray launches itself with an argument:
 // `capture` — a single shot, `video` — picking the target and recording until stdin is closed,
 // `view` — the viewer window for the screenshots folder, `countdown` — the countdown before recording, `toast` — a short toast, `update` — install the latest release.
+use lang::t;
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("capture") => {
@@ -35,7 +38,7 @@ fn main() {
         }
         Some("toast") => {
             let text = std::env::args().nth(2);
-            let _ = overlay::toast(text.unwrap_or_else(|| "Скопировано в буфер".into()));
+            let _ = overlay::toast(text.unwrap_or_else(|| t("Скопировано в буфер", "Copied to clipboard").into()));
         }
         Some("countdown") => {
             let _ = overlay::countdown();
@@ -45,6 +48,11 @@ fn main() {
             if let Err(e) = update::install() {
                 eprintln!("{e}");
             }
+        }
+        // the tray restarts itself after a language switch: give the old one time to exit and free the hotkeys
+        Some("restart") => {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            tray::run();
         }
         _ => tray::run(),
     }
@@ -76,7 +84,7 @@ fn video() {
     }
     match record::run(target, config::flag("mic"), config::flag("sys")) {
         Ok(path) => {
-            eprintln!("сохранено: {}", path.display());
+            eprintln!("saved: {}", path.display());
             // show the file in its folder
             #[cfg(windows)]
             let _ = {
@@ -89,7 +97,7 @@ fn video() {
         Err(e) => {
             eprintln!("{e}");
             rfd::MessageDialog::new()
-                .set_title("Видео не записано")
+                .set_title(t("Видео не записано", "Video was not recorded"))
                 .set_description(e.to_string())
                 .show();
         }

@@ -53,6 +53,15 @@ pub fn set_flag(key: &str, on: bool) {
     set(key, if on { "1" } else { "0" });
 }
 
+/// Interface language chosen in the tray menu: `ru` or `en`; none while it follows the system.
+pub fn lang() -> Option<String> {
+    get("lang")
+}
+
+pub fn set_lang(tag: &str) {
+    set("lang", tag);
+}
+
 /// Viewer mode: thumbnails (default) or list.
 pub fn view_grid() -> bool {
     get("view").as_deref() != Some("list")

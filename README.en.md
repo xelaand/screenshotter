@@ -4,7 +4,7 @@
 
 A lightweight screenshot and screen recording tool written in Rust. It lives in the tray and does only what is needed: capture, annotate, save.
 
-The interface is in Russian; menu items are quoted below in Russian with a translation.
+The interface is in English or Russian. It follows the system language (Russian on a Russian system, English otherwise) and is switched with the «Русский» / "English" item in the tray menu.
 
 ## Features
 
@@ -67,7 +67,7 @@ The result is `dist/Screenshotter.app`. With the `--universal` flag it is built 
 - **Permission.** On the first screenshot the program asks you to enable it in System Settings → Privacy & Security → Screen Recording. Without this macOS returns a screenshot with no windows in it.
 - **After a rebuild** you may have to grant the permission again: the application is signed without a certificate, and the system treats every build as a new program.
 - **First launch of a downloaded build.** The application is not notarized, and macOS refuses to open it. After the first attempt go to System Settings → Privacy & Security and click "Open Anyway" (on macOS 14 and older a right click → Open is enough).
-- **Updates.** Once a day the program checks GitHub for a new release. If there is one, it shows a notification, and the item «Обновить до …» ("Update to …") appears in the icon menu; on click the new version is downloaded, replaces the application and starts. Only an application located in a permanent folder (for example, Applications) is updated, not one launched from the disk image. After an update macOS may ask for the screen recording and microphone permissions again: the build is signed without a certificate.
+- **Updates.** Once a day the program checks GitHub for a new release. If there is one, it shows a notification, and the item "Update to …" appears in the icon menu; on click the new version is downloaded, replaces the application and starts. Only an application located in a permanent folder (for example, Applications) is updated, not one launched from the disk image. After an update macOS may ask for the screen recording and microphone permissions again: the build is signed without a certificate.
 - **The icon** lives only in the menu bar; there is none in the Dock.
 - The application icon is made from a 256×256 picture and is blurry at large sizes.
 
@@ -92,3 +92,4 @@ A single executable with several modes: without arguments it is the tray icon, `
 - `src/record_mac.rs`: video recording on macOS; the system encodes and writes the file itself
 - `src/mac.rs`: macOS system calls (cursor, always-on-top window, permission)
 - `src/config.rs`: settings
+- `src/lang.rs`: interface language

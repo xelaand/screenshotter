@@ -2,6 +2,8 @@
 
 use std::ffi::c_void;
 
+use crate::lang::t;
+
 #[repr(C)]
 struct CGPoint {
     x: f64,
@@ -134,18 +136,22 @@ pub fn screen_access() -> bool {
 
 /// Explains why the permission is needed and opens the right settings section.
 pub fn ask_screen_access() {
-    const OPEN: &str = "Открыть настройки";
+    let open = t("Открыть настройки", "Open Settings");
     // the call adds the app to the list in the settings (and shows the system prompt the first time)
     unsafe { CGRequestScreenCaptureAccess() };
     let answer = rfd::MessageDialog::new()
-        .set_title("Нужно разрешение на запись экрана")
+        .set_title(t("Нужно разрешение на запись экрана", "Screen recording permission is needed"))
         .set_description(
-            "Без него macOS отдаёт снимок без окон. Включите Screenshotter в Настройках → \
-             Конфиденциальность и безопасность → Запись экрана и сделайте снимок ещё раз.",
+            t(
+                "Без него macOS отдаёт снимок без окон. Включите Screenshotter в Настройках → \
+                 Конфиденциальность и безопасность → Запись экрана и сделайте снимок ещё раз.",
+                "Without it macOS returns a screenshot with no windows. Enable Screenshotter in System Settings → \
+                 Privacy & Security → Screen Recording and take the screenshot again.",
+            ),
         )
-        .set_buttons(rfd::MessageButtons::OkCancelCustom(OPEN.into(), "Отмена".into()))
+        .set_buttons(rfd::MessageButtons::OkCancelCustom(open.into(), t("Отмена", "Cancel").into()))
         .show();
-    if matches!(&answer, rfd::MessageDialogResult::Custom(s) if s == OPEN)
+    if matches!(&answer, rfd::MessageDialogResult::Custom(s) if s == open)
         || answer == rfd::MessageDialogResult::Ok
     {
         let _ = std::process::Command::new("open")

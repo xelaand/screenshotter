@@ -5,6 +5,8 @@ use std::{
     time::SystemTime,
 };
 
+use crate::lang::t;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub path: PathBuf,
@@ -64,14 +66,14 @@ pub fn save_png(
     Ok(path)
 }
 
-/// Human-readable file size: "512 Б", "340 КБ", "1,2 МБ".
+/// Human-readable file size: "512 B", "340 KB", "1.2 MB"; in Russian "1,2 МБ".
 pub fn human_size(bytes: u64) -> String {
     if bytes < 1024 {
-        format!("{bytes} Б")
+        format!("{bytes} {}", t("Б", "B"))
     } else if bytes < 1024 * 1024 {
-        format!("{} КБ", bytes / 1024)
+        format!("{} {}", bytes / 1024, t("КБ", "KB"))
     } else {
-        format!("{:.1} МБ", bytes as f64 / (1024.0 * 1024.0)).replace('.', ",")
+        format!("{:.1} {}", bytes as f64 / (1024.0 * 1024.0), t("МБ", "MB")).replace('.', t(",", "."))
     }
 }
 

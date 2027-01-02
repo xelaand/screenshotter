@@ -2,6 +2,8 @@
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, StrokeKind, vec2};
 
+use crate::lang::t;
+
 pub const RED: Color32 = Color32::from_rgb(230, 30, 30);
 pub const LINE: f32 = 3.0; // line thickness in screen points
 
@@ -14,7 +16,7 @@ pub enum Tool {
 
 /// Tool selection buttons; the selected one is highlighted.
 pub fn tool_buttons(ui: &mut egui::Ui, tool: &mut Tool) {
-    for (t, label) in [(Tool::Arrow, "↗ Стрелка"), (Tool::Frame, "⬜ Рамка"), (Tool::Fill, "⬛ Закрасить")] {
+    for (t, label) in [(Tool::Arrow, t("↗ Стрелка", "↗ Arrow")), (Tool::Frame, t("⬜ Рамка", "⬜ Frame")), (Tool::Fill, t("⬛ Закрасить", "⬛ Fill"))] {
         if ui.add(egui::Button::new(label).selected(*tool == t)).clicked() {
             *tool = t;
         }

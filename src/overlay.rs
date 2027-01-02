@@ -11,6 +11,7 @@ use eframe::egui::{
 
 use crate::{
     config,
+    lang::t,
     marks::{self, Mark, Tool},
 };
 
@@ -141,7 +142,7 @@ fn grab() -> Result<Shot, Box<dyn Error>> {
         Err(_) => xcap::Monitor::all()?
             .into_iter()
             .next()
-            .ok_or("экран не найден")?,
+            .ok_or(t("экран не найден", "screen not found"))?,
     };
     let img = mon.capture_image()?;
     let (mx, my) = (mon.x()?, mon.y()?);
@@ -427,9 +428,9 @@ impl eframe::App for Overlay {
                 }
 
                 let hint = if self.pick.is_some() {
-                    "Запись видео: клик — окно · Enter — весь экран · Esc — отмена"
+                    t("Запись видео: клик — окно · Enter — весь экран · Esc — отмена", "Video recording: click — window · Enter — whole screen · Esc — cancel")
                 } else {
-                    "Потяните — область · Клик — область под курсором · Колёсико — крупнее/мельче · Enter — весь экран · Esc — отмена"
+                    t("Потяните — область · Клик — область под курсором · Колёсико — крупнее/мельче · Enter — весь экран · Esc — отмена", "Drag — region · Click — region under the cursor · Wheel — larger/smaller · Enter — whole screen · Esc — cancel")
                 };
                 egui::Area::new("hint".into())
                     .anchor(egui::Align2::CENTER_TOP, vec2(0.0, self.notch + 12.0))
@@ -490,14 +491,14 @@ impl eframe::App for Overlay {
                             ui.horizontal(|ui| {
                                 marks::tool_buttons(ui, &mut self.tool);
                                 ui.separator();
-                                if ui.button("↩ Отменить").on_hover_text(if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }).clicked() {
+                                if ui.button(t("↩ Отменить", "↩ Undo")).on_hover_text(if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }).clicked() {
                                     self.marks.pop();
                                 }
                                 ui.separator();
-                                if ui.button("✔ Готово").on_hover_text("Enter — в буфер и в файл").clicked() {
+                                if ui.button(t("✔ Готово", "✔ Done")).on_hover_text(t("Enter — в буфер и в файл", "Enter — to the clipboard and to a file")).clicked() {
                                     done = Some(sel);
                                 }
-                                if ui.button("✖ Закрыть").on_hover_text("Esc").clicked() {
+                                if ui.button(t("✖ Закрыть", "✖ Close")).on_hover_text("Esc").clicked() {
                                     close = true;
                                 }
                             });
@@ -547,7 +548,7 @@ impl eframe::App for Overlay {
                     image::ColorType::Rgba8,
                 );
                 eprintln!(
-                    "экран {:?} mon {:?} k={k} окон {} верхнее {:?}",
+                    "screen {:?} mon {:?} k={k} windows {} top {:?}",
                     screen,
                     self.mon_pos,
                     self.wins.len(),
@@ -565,7 +566,7 @@ impl eframe::App for Overlay {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             match self.finish(sel, k) {
                 Ok(p) => {
-                    eprintln!("сохранено: {}", p.display());
+                    eprintln!("saved: {}", p.display());
                     if self.quick && self.test.is_none() {
                         // the toast — as a separate process: this one is about to close
                         let _ = std::env::current_exe()
@@ -574,7 +575,7 @@ impl eframe::App for Overlay {
                 }
                 Err(e) => {
                     rfd::MessageDialog::new()
-                        .set_title("Скриншот не сохранён")
+                        .set_title(t("Скриншот не сохранён", "Screenshot was not saved"))
                         .set_description(e.to_string())
                         .show();
                 }
