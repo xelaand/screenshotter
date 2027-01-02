@@ -79,9 +79,10 @@ fn video() {
             eprintln!("сохранено: {}", path.display());
             // показываем файл в папке
             #[cfg(windows)]
-            let _ = std::process::Command::new("explorer")
-                .arg(format!("/select,{}", path.display()))
-                .spawn();
+            let _ = {
+                use std::os::windows::process::CommandExt;
+                std::process::Command::new("explorer").raw_arg(select_arg(&path)).spawn()
+            };
             #[cfg(target_os = "macos")]
             let _ = std::process::Command::new("open").arg("-R").arg(&path).spawn();
         }
@@ -92,6 +93,22 @@ fn video() {
                 .set_description(e.to_string())
                 .show();
         }
+    }
+}
+
+/// Параметр explorer «показать файл в папке». Путь в кавычках: без них запятая
+/// в пути режет его на части, и открывается не та папка.
+#[cfg(windows)]
+fn select_arg(path: &std::path::Path) -> String {
+    format!("/select,\"{}\"", path.display())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    #[test]
+    fn select_arg_quotes_path_with_comma() {
+        let arg = super::select_arg(std::path::Path::new(r"C:\a,b\видео 1.mp4"));
+        assert_eq!(arg, "/select,\"C:\\a,b\\видео 1.mp4\"");
     }
 }
 

@@ -284,8 +284,7 @@ impl ApplicationHandler<Ev> for App {
                 "open" => {
                     let dir = config::folder();
                     let _ = std::fs::create_dir_all(&dir);
-                    let opener = if cfg!(windows) { "explorer" } else { "open" };
-                    let _ = Command::new(opener).arg(dir).spawn();
+                    let _ = crate::viewer::open_in_system(&dir);
                 }
                 "folder" => {
                     if let Some(dir) = rfd::FileDialog::new()
