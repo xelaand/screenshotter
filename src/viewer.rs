@@ -7,12 +7,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use eframe::egui::{self, Align, Color32, Key, Layout, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{self, Align, Color32, Key, Layout, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 
 use crate::{
     config,
     files::{self, Entry},
-    thumbs::{Thumb, Thumbs},
+    marks::{self, Mark, Tool},
+    thumbs::{self, Thumb, Thumbs},
 };
 
 const CELL: egui::Vec2 = vec2(176.0, 150.0); // ячейка сетки эскизов
@@ -68,6 +69,17 @@ fn step(sel: Option<usize>, len: usize, cols: usize, key: Key) -> Option<usize> 
     })
 }
 
+/// Просили ли в этом кадре «копировать»; `Some(true)` — с Shift, то есть путь.
+/// ⌘C и ⌘⇧C приходят одним событием без клавиш. Shift берём из состояния клавиатуры,
+/// а если всё уже отпущено — из события самой клавиши C.
+fn copy_request(events: &[egui::Event], now: egui::Modifiers) -> Option<bool> {
+    if !events.iter().any(|e| matches!(e, egui::Event::Copy)) {
+        return None;
+    }
+    let in_key = events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::C, modifiers, .. } if modifiers.shift));
+    Some(now.shift || in_key)
+}
+
 /// После перечитывания папки выделение остаётся на том же файле.
 fn reselect(old: Option<&Path>, entries: &[Entry]) -> Option<usize> {
     let old = old?;
@@ -90,6 +102,18 @@ fn copy_image(path: &Path) -> Result<(), Box<dyn Error>> {
 fn copy_path(path: &Path) -> Result<(), Box<dyn Error>> {
     arboard::Clipboard::new()?.set_text(path.to_string_lossy())?;
     Ok(())
+}
+
+/// Нижняя строка справа: итог последнего действия, пару секунд.
+fn status_ui(ui: &mut egui::Ui, status: &Option<(String, Instant)>) {
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if let Some((text, at)) = status
+            && at.elapsed() < Duration::from_secs(2)
+        {
+            ui.label(text);
+            ui.ctx().request_repaint_after(Duration::from_millis(200));
+        }
+    });
 }
 
 /// Открывает файл программой по умолчанию (видео — системным проигрывателем).
@@ -149,10 +173,89 @@ fn caption(ui: &mut egui::Ui, rect: Rect, text: String, size: f32, centered: boo
     ui.add(egui::Label::new(egui::RichText::new(text).size(size)).truncate().selectable(false));
 }
 
-/// Открытая картинка.
+/// Где рисуется картинка: по центру `area`, целиком, не крупнее 1:1
+/// (пиксель картинки — пиксель экрана; `ppp` — пикселей экрана на точку).
+fn place(img: Vec2, area: Rect, ppp: f32) -> Rect {
+    let native = img / ppp;
+    let size = if native.x <= area.width() && native.y <= area.height() {
+        native
+    } else if area.width() / native.x <= area.height() / native.y {
+        vec2(area.width(), native.y * area.width() / native.x)
+    } else {
+        vec2(native.x * area.height() / native.y, area.height())
+    };
+    Rect::from_center_size(area.center(), size)
+}
+
+/// Точка окна → пиксель картинки, показанной в `shown`; за край не выходит.
+fn to_img(p: Pos2, shown: Rect, img: Vec2) -> Pos2 {
+    let v = (p - shown.min) * img / shown.size();
+    pos2(v.x.clamp(0.0, img.x), v.y.clamp(0.0, img.y))
+}
+
+/// Пиксель картинки → точка окна.
+fn to_screen(p: Pos2, shown: Rect, img: Vec2) -> Pos2 {
+    shown.min + p.to_vec2() * shown.size() / img
+}
+
+/// Ближайшая картинка в нужную сторону; видео пропускаются.
+fn neighbour(entries: &[Entry], i: usize, forward: bool) -> Option<usize> {
+    if forward {
+        (i + 1..entries.len()).find(|j| !entries[*j].video)
+    } else {
+        (0..i.min(entries.len())).rev().find(|j| !entries[*j].video)
+    }
+}
+
+/// Копия картинки с пометками, записанная новым файлом в `dir`. Исходник не трогает.
+fn save_marked(
+    src: &image::RgbaImage,
+    marks: &[Mark],
+    s: f32,
+    dir: &Path,
+) -> Result<(PathBuf, image::RgbaImage), Box<dyn Error>> {
+    let mut out = src.clone();
+    marks::bake(&mut out, marks, |p| p, s);
+    std::fs::create_dir_all(dir)?;
+    let path = files::fresh_shot_path(dir, chrono::Local::now());
+    out.save(&path)?;
+    Ok((path, out))
+}
+
+/// Открытая картинка. Пометки и начало протяжки — в пикселях картинки.
 struct Single {
-    #[allow(dead_code)] // задача 5
     path: PathBuf,
+    img: image::RgbaImage,
+    tex: egui::TextureHandle,
+    tool: Tool,
+    marks: Vec<Mark>,
+    drag: Option<Pos2>,
+}
+
+impl Single {
+    fn new(ctx: &egui::Context, path: PathBuf, img: image::RgbaImage) -> Self {
+        // картинка больше предела текстуры показывается уменьшенной; пометки идут на исходник
+        let max = ctx.input(|i| i.max_texture_side) as u32;
+        let (w, h) = thumbs::fit(img.width(), img.height(), max);
+        let small;
+        let shown = if (w, h) == img.dimensions() {
+            &img
+        } else {
+            small = image::imageops::thumbnail(&img, w, h);
+            &small
+        };
+        let pixels = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], shown.as_raw());
+        let tex = ctx.load_texture("single", pixels, egui::TextureOptions::LINEAR);
+        Self { path, img, tex, tool: Tool::Arrow, marks: Vec::new(), drag: None }
+    }
+
+    fn open(ctx: &egui::Context, path: &Path) -> Result<Self, Box<dyn Error>> {
+        Ok(Self::new(ctx, path.to_path_buf(), image::open(path)?.to_rgba8()))
+    }
+
+    fn size(&self) -> Vec2 {
+        vec2(self.img.width() as f32, self.img.height() as f32)
+    }
 }
 
 enum Act {
@@ -161,9 +264,14 @@ enum Act {
     CopyImage,
     CopyPath,
     Close,
+    // в виде «одно изображение»
+    Back,
+    Undo,
+    Done, // пометки — в новый файл и в буфер
 }
 
 struct Viewer {
+    folder: Box<dyn Fn() -> PathBuf>,
     dir: PathBuf,
     entries: Vec<Entry>,
     sel: Option<usize>,
@@ -181,15 +289,20 @@ struct Viewer {
 
 impl Viewer {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let test = std::env::var("SHOT_TEST").ok();
+        Self::at(&cc.egui_ctx, Box::new(folder), std::env::var("SHOT_TEST").ok())
+    }
+
+    /// `folder` спрашивается при каждом перечитывании: папку могли сменить в меню трея.
+    fn at(ctx: &egui::Context, folder: Box<dyn Fn() -> PathBuf>, test: Option<String>) -> Self {
         let dir = folder();
         Self {
+            folder,
             entries: files::list(&dir),
             dir,
             sel: None,
             grid: if test.is_some() { std::env::var("SHOT_TEST_LIST").is_err() } else { config::view_grid() },
             open: None,
-            thumbs: Thumbs::new(&cc.egui_ctx),
+            thumbs: Thumbs::new(ctx),
             status: None,
             focused: false,
             cols: 1,
@@ -202,7 +315,7 @@ impl Viewer {
 
     fn rescan(&mut self) {
         let old = self.selected().map(|e| e.path.clone());
-        self.dir = folder();
+        self.dir = (self.folder)();
         self.entries = files::list(&self.dir);
         self.sel = reselect(old.as_deref(), &self.entries);
         self.thumbs.forget(&self.entries);
@@ -232,30 +345,180 @@ impl Viewer {
         match act {
             Act::Select(i) => self.sel = Some(i),
             Act::Open(i) => {
-                self.sel = Some(i);
                 let Some(e) = self.entries.get(i) else { return };
                 if e.video {
+                    self.sel = Some(i);
                     if let Err(err) = open_in_system(&e.path) {
                         self.say(format!("Не открылось: {err}"));
                     }
                 } else {
-                    self.open = Some(Single { path: e.path.clone() });
+                    match Single::open(ctx, &e.path) {
+                        Ok(s) => {
+                            self.sel = Some(i);
+                            self.open = Some(s);
+                        }
+                        // выделение остаётся на прежнем файле: он и открыт, если открыт
+                        Err(err) => {
+                            self.say(format!("Не открылось: {err}"));
+                            self.rescan();
+                        }
+                    }
                 }
             }
             Act::CopyImage => {
-                if let Some(path) = self.selected().filter(|e| !e.video).map(|e| e.path.clone()) {
+                // открытая картинка уже в памяти
+                if let Some(s) = &self.open {
+                    let r = set_clipboard_image(&s.img);
+                    self.report(r);
+                } else if let Some(path) = self.selected().filter(|e| !e.video).map(|e| e.path.clone()) {
                     let r = copy_image(&path);
                     self.report(r);
                 }
             }
             Act::CopyPath => {
-                if let Some(path) = self.selected().map(|e| e.path.clone()) {
+                let open = self.open.as_ref().map(|s| s.path.clone());
+                if let Some(path) = open.or_else(|| self.selected().map(|e| e.path.clone())) {
                     let r = copy_path(&path);
                     self.report(r);
                 }
             }
             Act::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Act::Back => {
+                self.open = None;
+                self.reveal = true;
+            }
+            Act::Undo => {
+                if let Some(s) = &mut self.open {
+                    s.marks.pop();
+                }
+            }
+            Act::Done => self.done(ctx),
         }
+    }
+
+    /// Пометки наносятся на копию: новый файл рядом с исходным, он же в буфер и на экран.
+    fn done(&mut self, ctx: &egui::Context) {
+        let Some(s) = &self.open else { return };
+        let dir = match std::env::var_os("SHOT_TEST_OUT") {
+            Some(d) => PathBuf::from(d),
+            None => s.path.parent().unwrap_or(&self.dir).to_path_buf(),
+        };
+        // толщина линий — как у снимка, сделанного на этом экране
+        match save_marked(&s.img, &s.marks, ctx.pixels_per_point(), &dir) {
+            Ok((path, out)) => {
+                match set_clipboard_image(&out) {
+                    Ok(()) => self.say("Скопировано"),
+                    Err(e) => self.say(format!("Сохранено, но не скопировано: {e}")),
+                }
+                eprintln!("сохранено: {}", path.display());
+                self.rescan();
+                self.sel = reselect(Some(&path), &self.entries);
+                self.open = Some(Single::new(ctx, path, out));
+            }
+            Err(e) => self.say(format!("Не сохранено: {e}")),
+        }
+    }
+
+    /// Одно изображение: картинка во всё окно и панель пометок.
+    fn single_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> Option<Act> {
+        let mut act = None;
+        let marked = self.open.as_ref().is_some_and(|s| !s.marks.is_empty());
+        let copy_or_done = if marked { Act::Done } else { Act::CopyImage };
+
+        let undo = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Z));
+        let (copy, enter, esc, left, right) = ctx.input(|i| {
+            (copy_request(&i.events, i.modifiers), i.key_pressed(Key::Enter), i.key_pressed(Key::Escape), i.key_pressed(Key::ArrowLeft), i.key_pressed(Key::ArrowRight))
+        });
+        if copy == Some(true) {
+            act = Some(Act::CopyPath);
+        } else if copy.is_some() || enter {
+            act = Some(if marked { Act::Done } else { Act::CopyImage });
+        } else if esc {
+            act = Some(Act::Back);
+        } else if undo {
+            act = Some(Act::Undo);
+        } else if left || right {
+            // несохранённые пометки при листании отбрасываются молча
+            act = self.sel.and_then(|i| neighbour(&self.entries, i, right)).map(Act::Open);
+        }
+
+        let images = |e: &[Entry]| e.iter().filter(|e| !e.video).count();
+        let counter = self.sel.map(|i| format!("{} из {}", images(&self.entries[..=i]), images(&self.entries)));
+        let status = self.status.clone();
+        let Some(s) = &mut self.open else { return act };
+
+        egui::Panel::top("single-top").show(ui, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button("⬅ Назад").on_hover_text("Esc").clicked() {
+                    act = Some(Act::Back);
+                }
+                ui.label(s.path.file_name().unwrap_or_default().to_string_lossy());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(c) = &counter {
+                        ui.label(c);
+                    }
+                });
+            });
+            ui.add_space(4.0);
+        });
+
+        egui::Panel::bottom("single-bottom").show(ui, |ui| {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let mac = cfg!(target_os = "macos");
+                ui.selectable_value(&mut s.tool, Tool::Arrow, "Стрелка");
+                ui.selectable_value(&mut s.tool, Tool::Frame, "Рамка");
+                ui.selectable_value(&mut s.tool, Tool::Fill, "Закрасить");
+                ui.separator();
+                if ui.add_enabled(marked, egui::Button::new("Отменить")).on_hover_text(if mac { "⌘Z" } else { "Ctrl+Z" }).clicked() {
+                    act = Some(Act::Undo);
+                }
+                ui.separator();
+                let (label, hint) = if marked {
+                    ("Готово", "Enter — в новый файл и в буфер")
+                } else {
+                    ("Копировать картинку", if mac { "⌘C" } else { "Ctrl+C" })
+                };
+                if ui.button(label).on_hover_text(hint).clicked() {
+                    act = Some(copy_or_done);
+                }
+                if ui.button("Копировать путь").on_hover_text(if mac { "⌘⇧C" } else { "Ctrl+Shift+C" }).clicked() {
+                    act = Some(Act::CopyPath);
+                }
+                status_ui(ui, &status);
+            });
+            ui.add_space(6.0);
+        });
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            let area = ui.available_rect_before_wrap().shrink(8.0);
+            let size = s.size();
+            let shown = place(size, area, ctx.pixels_per_point());
+            let resp = ui.allocate_rect(area, Sense::drag());
+            let p = ui.painter().with_clip_rect(shown);
+            p.image(s.tex.id(), shown, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            // линия в файле — LINE × масштаб экрана пикселей; на экране она тоньше во столько же раз, во сколько уменьшена картинка
+            let z = ctx.pixels_per_point() * shown.width() / size.x;
+            let on_screen = |m: &Mark| Mark { tool: m.tool, a: to_screen(m.a, shown, size), b: to_screen(m.b, shown, size) };
+            for m in &s.marks {
+                marks::paint(&p, &on_screen(m), z);
+            }
+
+            let (origin, ptr) = ctx.input(|i| (i.pointer.press_origin(), i.pointer.latest_pos()));
+            if resp.drag_started_by(PointerButton::Primary) {
+                s.drag = origin.filter(|o| shown.contains(*o)).map(|o| to_img(o, shown, size));
+            }
+            if let (Some(a), Some(ptr)) = (s.drag, ptr) {
+                let m = Mark { tool: s.tool, a, b: to_img(ptr, shown, size) };
+                marks::paint(&p, &on_screen(&m), z);
+                if resp.drag_stopped() {
+                    s.drag = None;
+                    s.marks.push(m);
+                }
+            }
+        });
+        act
     }
 
     /// Сетка эскизов или список; возвращает, что человек сделал.
@@ -334,14 +597,20 @@ impl eframe::App for Viewer {
         }
         self.focused = focused;
 
+        if self.open.is_some() {
+            if let Some(act) = self.single_ui(ui, &ctx) {
+                self.act(act, &ctx);
+            }
+            self.self_test(&ctx);
+            return;
+        }
+
         let mut act = None;
-        // ⌘C и ⌘⇧C приходят одним событием «копировать»; различаем по Shift
-        let (copy, shift, enter, esc) = ctx.input(|i| {
-            let copy = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
-            (copy, i.modifiers.shift, i.key_pressed(Key::Enter), i.key_pressed(Key::Escape))
+        let (copy, enter, esc) = ctx.input(|i| {
+            (copy_request(&i.events, i.modifiers), i.key_pressed(Key::Enter), i.key_pressed(Key::Escape))
         });
-        if copy {
-            act = Some(if shift { Act::CopyPath } else { Act::CopyImage });
+        if let Some(path) = copy {
+            act = Some(if path { Act::CopyPath } else { Act::CopyImage });
         } else if enter {
             act = self.sel.map(Act::Open);
         } else if esc {
@@ -385,14 +654,7 @@ impl eframe::App for Viewer {
                 if ui.add_enabled(any, egui::Button::new("Копировать путь")).on_hover_text(path_keys).clicked() {
                     act = Some(Act::CopyPath);
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if let Some((text, at)) = &self.status {
-                        if at.elapsed() < Duration::from_secs(2) {
-                            ui.label(text);
-                            ui.ctx().request_repaint_after(Duration::from_millis(200));
-                        }
-                    }
-                });
+                status_ui(ui, &self.status);
             });
             ui.add_space(6.0);
         });
@@ -407,26 +669,51 @@ impl eframe::App for Viewer {
             self.act(act, &ctx);
         }
 
-        // Самопроверка: даём эскизам загрузиться, снимаем окно и закрываемся.
-        if let Some(path) = &self.test {
-            ctx.request_repaint();
-            if self.sel.is_none() && self.entries.len() > 1 {
-                self.sel = Some(1);
+        self.self_test(&ctx);
+    }
+}
+
+impl Viewer {
+    /// Самопроверка без человека: даём эскизам загрузиться, снимаем окно и закрываемся.
+    /// `SHOT_TEST_OPEN` — открыть первую картинку, поставить пометки и выполнить «Готово»
+    /// (файл уходит в `SHOT_TEST_OUT`).
+    fn self_test(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.test.clone() else { return };
+        ctx.request_repaint();
+        let elapsed = self.started.elapsed();
+        if self.sel.is_none() && self.entries.len() > 1 {
+            self.sel = Some(1);
+        }
+        if std::env::var("SHOT_TEST_OPEN").is_ok() && self.open.is_none() && elapsed > Duration::from_secs(1) && elapsed < Duration::from_secs(2) {
+            let found = self.entries.iter().enumerate().find_map(|(i, e)| Some((i, Single::open(ctx, &e.path).ok()?)));
+            if let Some((i, mut s)) = found {
+                let at = |x: f32, y: f32| pos2(s.size().x * x, s.size().y * y);
+                s.marks = vec![
+                    Mark { tool: Tool::Arrow, a: at(0.1, 0.1), b: at(0.4, 0.5) },
+                    Mark { tool: Tool::Frame, a: at(0.45, 0.1), b: at(0.8, 0.45) },
+                    Mark { tool: Tool::Fill, a: at(0.5, 0.6), b: at(0.9, 0.85) },
+                ];
+                self.sel = Some(i);
+                self.open = Some(s);
             }
-            // просим на каждом кадре, пока не придёт: запрос теряется, если кадр не нарисовался
-            if self.started.elapsed() > Duration::from_secs(3) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        }
+        // просим на каждом кадре, пока не придёт: запрос теряется, если кадр не нарисовался
+        if elapsed > Duration::from_secs(3) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        }
+        let shot = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(im) = shot {
+            let _ = image::save_buffer(&path, im.as_raw(), im.width() as u32, im.height() as u32, image::ColorType::Rgba8);
+            if self.open.is_some() {
+                self.done(ctx);
             }
-            let shot = ctx.input(|i| {
-                i.events.iter().find_map(|e| match e {
-                    egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                    _ => None,
-                })
-            });
-            if let Some(im) = shot {
-                let _ = image::save_buffer(path, im.as_raw(), im.width() as u32, im.height() as u32, image::ColorType::Rgba8);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
+            self.test = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 }
@@ -464,5 +751,92 @@ mod tests {
     #[test]
     fn copy_image_of_missing_file_is_error_not_panic() {
         assert!(copy_image(Path::new("/нет/такого.png")).is_err());
+    }
+
+    #[test]
+    fn place_fits_large_and_keeps_small_at_native_size() {
+        let area = Rect::from_min_size(pos2(0.0, 40.0), vec2(800.0, 500.0));
+        // 2880×1800 при ppp=2: вписана по ширине → 800×500
+        assert_eq!(place(vec2(2880.0, 1800.0), area, 2.0), Rect::from_min_size(pos2(0.0, 40.0), vec2(800.0, 500.0)));
+        // 200×100 при ppp=2: 100×50 точек по центру
+        assert_eq!(place(vec2(200.0, 100.0), area, 2.0), Rect::from_center_size(area.center(), vec2(100.0, 50.0)));
+    }
+
+    #[test]
+    fn to_img_and_to_screen_are_inverse_and_to_img_clamps() {
+        let shown = Rect::from_min_size(pos2(100.0, 50.0), vec2(400.0, 200.0));
+        let img = vec2(1600.0, 800.0);
+        assert_eq!(to_img(pos2(300.0, 150.0), shown, img), pos2(800.0, 400.0));
+        assert_eq!(to_screen(pos2(800.0, 400.0), shown, img), pos2(300.0, 150.0));
+        assert_eq!(to_img(pos2(0.0, 999.0), shown, img), pos2(0.0, 800.0));
+    }
+
+    #[test]
+    fn neighbour_skips_videos_and_stops_at_ends() {
+        let e = [entry("/d/a.png"), entry("/d/b.mp4"), entry("/d/c.png"), entry("/d/d.mp4")];
+        assert_eq!(neighbour(&e, 0, true), Some(2));
+        assert_eq!(neighbour(&e, 2, true), None);
+        assert_eq!(neighbour(&e, 2, false), Some(0));
+        assert_eq!(neighbour(&e, 0, false), None);
+    }
+
+    #[test]
+    fn save_marked_writes_new_file_and_leaves_source_pixels_alone() {
+        use image::{Rgba, RgbaImage};
+        let dir = crate::files::tests::tmp("save-marked");
+        let src = RgbaImage::from_pixel(40, 40, Rgba([255, 255, 255, 255]));
+        let m = Mark { tool: Tool::Fill, a: pos2(10.0, 10.0), b: pos2(20.0, 20.0) };
+        let (path, out) = save_marked(&src, &[m], 2.0, &dir).unwrap();
+        assert!(path.starts_with(&dir) && path.exists());
+        assert_eq!(out.get_pixel(15, 15).0, [0, 0, 0, 255]);
+        assert_eq!(src.get_pixel(15, 15).0, [255, 255, 255, 255]);
+        assert_eq!(image::open(&path).unwrap().to_rgba8(), out);
+    }
+
+    #[test]
+    fn save_marked_twice_in_a_second_keeps_both_files() {
+        use image::RgbaImage;
+        let dir = crate::files::tests::tmp("save-twice");
+        let src = RgbaImage::new(4, 4);
+        let (a, _) = save_marked(&src, &[], 1.0, &dir).unwrap();
+        let (b, _) = save_marked(&src, &[], 1.0, &dir).unwrap();
+        assert_ne!(a, b);
+        assert!(a.exists() && b.exists());
+    }
+
+    #[test]
+    fn marks_land_on_source_pixels_when_shown_downscaled() {
+        // картинка 20000×100 показана в 1000×5 точек: клик в середину окна → пиксель 10000
+        let shown = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 5.0));
+        assert_eq!(to_img(pos2(500.0, 2.5), shown, vec2(20000.0, 100.0)), pos2(10000.0, 50.0));
+    }
+
+    #[test]
+    fn copy_request_tells_path_from_image_by_shift() {
+        use egui::{Event, Modifiers};
+        let key = |modifiers| Event::Key { key: Key::C, physical_key: None, pressed: false, repeat: false, modifiers };
+        assert_eq!(copy_request(&[], Modifiers::NONE), None);
+        assert_eq!(copy_request(&[Event::Copy], Modifiers::COMMAND), Some(false));
+        assert_eq!(copy_request(&[Event::Copy], Modifiers::COMMAND | Modifiers::SHIFT), Some(true));
+        // клавиши отпущены до конца кадра: Shift виден только в событии самой клавиши
+        assert_eq!(copy_request(&[Event::Copy, key(Modifiers::COMMAND | Modifiers::SHIFT)], Modifiers::NONE), Some(true));
+        assert_eq!(copy_request(&[Event::Copy, key(Modifiers::COMMAND)], Modifiers::NONE), Some(false));
+    }
+
+    #[test]
+    fn failed_open_keeps_current_picture_and_selection() {
+        let dir = crate::files::tests::tmp("failed-open");
+        image::RgbaImage::new(4, 4).save(dir.join("good.png")).unwrap();
+        std::fs::write(dir.join("bad.png"), b"").unwrap();
+        let ctx = egui::Context::default();
+        let dir2 = dir.clone();
+        let mut v = Viewer::at(&ctx, Box::new(move || dir2.clone()), Some(String::new()));
+        let idx = |v: &Viewer, n: &str| v.entries.iter().position(|e| e.path.ends_with(n)).unwrap();
+        v.act(Act::Open(idx(&v, "good.png")), &ctx);
+        assert!(v.open.as_ref().is_some_and(|s| s.path.ends_with("good.png")));
+        v.act(Act::Open(idx(&v, "bad.png")), &ctx);
+        assert!(v.open.as_ref().is_some_and(|s| s.path.ends_with("good.png")));
+        assert_eq!(v.sel, Some(idx(&v, "good.png")));
+        assert!(v.status.as_ref().is_some_and(|(t, _)| t.starts_with("Не открылось")));
     }
 }
