@@ -51,6 +51,20 @@ fn regular_app() -> Option<eframe::EventLoopBuilderHook> {
     None
 }
 
+/// Трей пишет строку в наш stdin, когда окно просят открыть повторно:
+/// разворачиваемся и выходим вперёд. Конец stdin (трей вышел) окно не закрывает.
+fn raise_on_request(ctx: egui::Context) {
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        while matches!(std::io::stdin().read_line(&mut line), Ok(n) if n > 0) {
+            line.clear();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.request_repaint();
+        }
+    });
+}
+
 /// Движение выделения стрелками в сетке из `cols` столбцов (в списке `cols = 1`).
 fn step(sel: Option<usize>, len: usize, cols: usize, key: Key) -> Option<usize> {
     if len == 0 {
@@ -289,7 +303,11 @@ struct Viewer {
 
 impl Viewer {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        Self::at(&cc.egui_ctx, Box::new(folder), std::env::var("SHOT_TEST").ok())
+        let test = std::env::var("SHOT_TEST").ok();
+        if test.is_none() {
+            raise_on_request(cc.egui_ctx.clone());
+        }
+        Self::at(&cc.egui_ctx, Box::new(folder), test)
     }
 
     /// `folder` спрашивается при каждом перечитывании: папку могли сменить в меню трея.

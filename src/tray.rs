@@ -50,6 +50,7 @@ fn video_label(recording: bool) -> String {
 enum Ev {
     Shot,
     Video,
+    View,
     VideoDone,
     Update(String), // найдена новая версия
     UpdateFailed,
@@ -65,6 +66,7 @@ struct App {
     video_item: Option<MenuItem>,
     update_item: Option<MenuItem>,
     shot: Option<Child>,
+    viewer: Option<(Child, ChildStdin)>, // строка в stdin — просьба выйти вперёд
     video_running: bool,
     video_stdin: Option<ChildStdin>, // закрыть — значит остановить запись
 }
@@ -83,6 +85,22 @@ impl App {
             }
         }
         self.shot = spawn("capture").and_then(|mut c| c.spawn()).ok();
+    }
+
+    /// Открывает окно просмотра снимков; если оно уже открыто — просит его выйти вперёд.
+    fn view(&mut self) {
+        use std::io::Write;
+        if let Some((child, stdin)) = &mut self.viewer
+            && matches!(child.try_wait(), Ok(None))
+            && stdin.write_all(b"\n").and_then(|()| stdin.flush()).is_ok()
+        {
+            return;
+        }
+        // окна нет или оно только что закрылось — открываем заново
+        self.viewer = spawn("view")
+            .and_then(|mut c| c.stdin(Stdio::piped()).spawn())
+            .ok()
+            .and_then(|mut c| c.stdin.take().map(|stdin| (c, stdin)));
     }
 
     /// Первый вызов начинает запись, второй — останавливает.
@@ -142,6 +160,7 @@ impl ApplicationHandler<Ev> for App {
         }
         let _ = menu.append_items(&[
             &PredefinedMenuItem::separator(),
+            &MenuItem::with_id("view", label("Просмотр снимков", 'V'), true, None),
             &MenuItem::with_id("open", "Открыть папку", true, None),
             &MenuItem::with_id("folder", "Выбрать папку…", true, None),
             &PredefinedMenuItem::separator(),
@@ -179,14 +198,22 @@ impl ApplicationHandler<Ev> for App {
         if let Ok(m) = GlobalHotKeyManager::new() {
             let mods = Some(Modifiers::CONTROL | Modifiers::ALT);
             let (shot, video) = (HotKey::new(mods, Code::KeyS), HotKey::new(mods, Code::KeyR));
+            let view = HotKey::new(mods, Code::KeyV);
             let _ = m.register(shot);
+            let _ = m.register(view);
             if has_video() {
                 let _ = m.register(video);
             }
             let proxy = self.proxy.clone();
             GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
                 if e.state == HotKeyState::Pressed {
-                    let _ = proxy.send_event(if e.id == video.id() { Ev::Video } else { Ev::Shot });
+                    let _ = proxy.send_event(if e.id == video.id() {
+                        Ev::Video
+                    } else if e.id == view.id() {
+                        Ev::View
+                    } else {
+                        Ev::Shot
+                    });
                 }
             }));
             self.hotkeys = Some(m);
@@ -199,6 +226,7 @@ impl ApplicationHandler<Ev> for App {
         match ev {
             Ev::Shot => self.shot(),
             Ev::Video => self.video(),
+            Ev::View => self.view(),
             Ev::VideoDone => {
                 self.video_stdin = None;
                 self.set_recording(false);
@@ -250,6 +278,7 @@ impl ApplicationHandler<Ev> for App {
                     menu_gone();
                     self.video();
                 }
+                "view" => self.view(),
                 // галочку меню переключает само; запоминаем новое значение
                 "mic" | "sys" | "editor" => config::set_flag(&id, !config::flag(&id)),
                 "open" => {
@@ -316,6 +345,7 @@ pub fn run() {
         video_item: None,
         update_item: None,
         shot: None,
+        viewer: None,
         video_running: false,
         video_stdin: None,
     };
@@ -368,6 +398,16 @@ fn icon(recording: bool) -> Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_label_per_platform() {
+        let l = label("Просмотр снимков", 'V');
+        if cfg!(target_os = "macos") {
+            assert_eq!(l, "Просмотр снимков  ⌃⌥V");
+        } else {
+            assert_eq!(l, "Просмотр снимков\tCtrl+Alt+V");
+        }
+    }
 
     #[test]
     fn label_per_platform() {
