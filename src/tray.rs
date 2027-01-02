@@ -145,6 +145,8 @@ impl ApplicationHandler<Ev> for App {
             &MenuItem::with_id("open", "Открыть папку", true, None),
             &MenuItem::with_id("folder", "Выбрать папку…", true, None),
             &PredefinedMenuItem::separator(),
+            // серая строка: только показывает версию
+            &MenuItem::new(concat!("Версия ", env!("CARGO_PKG_VERSION")), false, None),
             &MenuItem::with_id("quit", "Выход", true, None),
         ]);
         let builder = TrayIconBuilder::new()
