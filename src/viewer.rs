@@ -128,13 +128,31 @@ fn copy_path(path: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Нижняя строка справа: итог последнего действия, пару секунд.
-fn status_ui(ui: &mut egui::Ui, status: &Option<(String, Instant)>) {
+/// Итог последнего действия и до какого момента его показывать.
+#[derive(Clone)]
+struct Status {
+    text: String,
+    until: Instant,
+}
+
+/// Нажали ли клавишу в этом кадре. Автоповтор не считается: удержанный Esc
+/// не должен сначала вернуть к списку, а потом закрыть окно.
+fn pressed_once(events: &[egui::Event], wanted: Key) -> bool {
+    events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, .. } if *key == wanted))
+}
+
+/// Протяжка короче двух точек — это щелчок, а не пометка.
+fn too_small(a: Pos2, b: Pos2) -> bool {
+    (b - a).length() < 2.0
+}
+
+/// Нижняя строка справа: итог последнего действия.
+fn status_ui(ui: &mut egui::Ui, status: &Option<Status>) {
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if let Some((text, at)) = status
-            && at.elapsed() < Duration::from_secs(2)
+        if let Some(st) = status
+            && Instant::now() < st.until
         {
-            ui.label(text);
+            ui.label(&st.text);
             ui.ctx().request_repaint_after(Duration::from_millis(200));
         }
     });
@@ -240,9 +258,7 @@ fn save_marked(
 ) -> Result<(PathBuf, image::RgbaImage), Box<dyn Error>> {
     let mut out = src.clone();
     marks::bake(&mut out, marks, |p| p, s);
-    std::fs::create_dir_all(dir)?;
-    let path = files::fresh_shot_path(dir, chrono::Local::now());
-    out.save(&path)?;
+    let path = files::save_png(&out, dir, chrono::Local::now())?;
     Ok((path, out))
 }
 
@@ -251,7 +267,6 @@ struct Single {
     path: PathBuf,
     img: image::RgbaImage,
     tex: egui::TextureHandle,
-    tool: Tool,
     marks: Vec<Mark>,
     drag: Option<Pos2>,
 }
@@ -270,7 +285,7 @@ impl Single {
         };
         let pixels = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], shown.as_raw());
         let tex = ctx.load_texture("single", pixels, egui::TextureOptions::LINEAR);
-        Self { path, img, tex, tool: Tool::Arrow, marks: Vec::new(), drag: None }
+        Self { path, img, tex, marks: Vec::new(), drag: None }
     }
 
     fn open(ctx: &egui::Context, path: &Path) -> Result<Self, Box<dyn Error>> {
@@ -303,7 +318,8 @@ struct Viewer {
     grid: bool,
     open: Option<Single>,
     thumbs: Thumbs,
-    status: Option<(String, Instant)>,
+    status: Option<Status>,
+    tool: Tool, // выбранный инструмент пометок; общий для всех картинок
     focused: bool,
     cols: usize, // столбцов в сетке на прошлом кадре
     reveal: bool, // прокрутить к выделенному
@@ -333,6 +349,7 @@ impl Viewer {
             open: None,
             thumbs: Thumbs::new(ctx),
             status: None,
+            tool: Tool::Arrow,
             focused: false,
             cols: 1,
             reveal: false,
@@ -355,7 +372,21 @@ impl Viewer {
     }
 
     fn say(&mut self, text: impl Into<String>) {
-        self.status = Some((text.into(), Instant::now()));
+        self.status = Some(Status { text: text.into(), until: Instant::now() + Duration::from_secs(2) });
+    }
+
+    /// Ошибку держим дольше: её ещё надо успеть прочитать.
+    fn fail(&mut self, text: impl Into<String>) {
+        self.status = Some(Status { text: text.into(), until: Instant::now() + Duration::from_secs(5) });
+    }
+
+    /// Куда пишется картинка с пометками: в папку, которая показана сейчас
+    /// (её могли сменить в меню трея, пока картинка была открыта).
+    fn save_dir(&self) -> PathBuf {
+        match std::env::var_os("SHOT_TEST_OUT").filter(|_| self.test.is_some()) {
+            Some(d) => PathBuf::from(d),
+            None => self.dir.clone(),
+        }
     }
 
     /// Итог копирования — в нижнюю строку; после ошибки перечитываем папку:
@@ -364,7 +395,7 @@ impl Viewer {
         match r {
             Ok(()) => self.say("Скопировано"),
             Err(e) => {
-                self.say(format!("Не скопировано: {e}"));
+                self.fail(format!("Не скопировано: {e}"));
                 self.rescan();
             }
         }
@@ -378,7 +409,7 @@ impl Viewer {
                 if e.video {
                     self.sel = Some(i);
                     if let Err(err) = open_in_system(&e.path) {
-                        self.say(format!("Не открылось: {err}"));
+                        self.fail(format!("Не открылось: {err}"));
                     }
                 } else {
                     match Single::open(ctx, &e.path) {
@@ -388,7 +419,7 @@ impl Viewer {
                         }
                         // выделение остаётся на прежнем файле: он и открыт, если открыт
                         Err(err) => {
-                            self.say(format!("Не открылось: {err}"));
+                            self.fail(format!("Не открылось: {err}"));
                             self.rescan();
                         }
                     }
@@ -437,26 +468,23 @@ impl Viewer {
         }
     }
 
-    /// Пометки наносятся на копию: новый файл рядом с исходным, он же в буфер и на экран.
+    /// Пометки наносятся на копию: новый файл в папке снимков, он же в буфер и на экран.
     fn done(&mut self, ctx: &egui::Context) {
+        let dir = self.save_dir();
         let Some(s) = &self.open else { return };
-        let dir = match std::env::var_os("SHOT_TEST_OUT") {
-            Some(d) => PathBuf::from(d),
-            None => s.path.parent().unwrap_or(&self.dir).to_path_buf(),
-        };
         // толщина линий — как у снимка, сделанного на этом экране
         match save_marked(&s.img, &s.marks, ctx.pixels_per_point(), &dir) {
             Ok((path, out)) => {
                 match set_clipboard_image(&out) {
                     Ok(()) => self.say("Скопировано"),
-                    Err(e) => self.say(format!("Сохранено, но не скопировано: {e}")),
+                    Err(e) => self.fail(format!("Сохранено, но не скопировано: {e}")),
                 }
                 eprintln!("сохранено: {}", path.display());
                 self.rescan();
                 self.sel = reselect(Some(&path), &self.entries);
                 self.open = Some(Single::new(ctx, path, out));
             }
-            Err(e) => self.say(format!("Не сохранено: {e}")),
+            Err(e) => self.fail(format!("Не сохранено: {e}")),
         }
     }
 
@@ -468,7 +496,7 @@ impl Viewer {
 
         let undo = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Z));
         let (copy, enter, esc, left, right) = ctx.input(|i| {
-            (copy_request(&i.events, i.modifiers), i.key_pressed(Key::Enter), i.key_pressed(Key::Escape), i.key_pressed(Key::ArrowLeft), i.key_pressed(Key::ArrowRight))
+            (copy_request(&i.events, i.modifiers), pressed_once(&i.events, Key::Enter), pressed_once(&i.events, Key::Escape), i.key_pressed(Key::ArrowLeft), i.key_pressed(Key::ArrowRight))
         });
         if copy == Some(true) {
             act = Some(Act::CopyPath);
@@ -486,6 +514,7 @@ impl Viewer {
         let images = |e: &[Entry]| e.iter().filter(|e| !e.video).count();
         let counter = self.sel.map(|i| format!("{} из {}", images(&self.entries[..=i]), images(&self.entries)));
         let status = self.status.clone();
+        let tool = &mut self.tool;
         let Some(s) = &mut self.open else { return act };
 
         egui::Panel::top("single-top").show(ui, |ui| {
@@ -508,9 +537,9 @@ impl Viewer {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let mac = cfg!(target_os = "macos");
-                ui.selectable_value(&mut s.tool, Tool::Arrow, "Стрелка");
-                ui.selectable_value(&mut s.tool, Tool::Frame, "Рамка");
-                ui.selectable_value(&mut s.tool, Tool::Fill, "Закрасить");
+                ui.selectable_value(tool, Tool::Arrow, "Стрелка");
+                ui.selectable_value(tool, Tool::Frame, "Рамка");
+                ui.selectable_value(tool, Tool::Fill, "Закрасить");
                 ui.separator();
                 if ui.add_enabled(marked, egui::Button::new("Отменить")).on_hover_text(if mac { "⌘Z" } else { "Ctrl+Z" }).clicked() {
                     act = Some(Act::Undo);
@@ -551,12 +580,16 @@ impl Viewer {
                 s.drag = origin.filter(|o| shown.contains(*o)).map(|o| to_img(o, shown, size));
             }
             if let (Some(a), Some(ptr)) = (s.drag, ptr) {
-                let m = Mark { tool: s.tool, a, b: to_img(ptr, shown, size) };
-                marks::paint(&p, &on_screen(&m), z);
-                if resp.drag_stopped() {
-                    s.drag = None;
+                let m = Mark { tool: *tool, a, b: to_img(ptr, shown, size) };
+                let seen = on_screen(&m);
+                marks::paint(&p, &seen, z);
+                if resp.drag_stopped() && !too_small(seen.a, seen.b) {
                     s.marks.push(m);
                 }
+            }
+            // кнопку отпустили — протяжка кончилась, даже если указатель ушёл за окно
+            if resp.drag_stopped() || !ctx.input(|i| i.pointer.primary_down()) {
+                s.drag = None;
             }
         });
         act
@@ -648,7 +681,7 @@ impl eframe::App for Viewer {
 
         let mut act = None;
         let (copy, enter, esc) = ctx.input(|i| {
-            (copy_request(&i.events, i.modifiers), i.key_pressed(Key::Enter), i.key_pressed(Key::Escape))
+            (copy_request(&i.events, i.modifiers), pressed_once(&i.events, Key::Enter), pressed_once(&i.events, Key::Escape))
         });
         if let Some(path) = copy {
             act = Some(if path { Act::CopyPath } else { Act::CopyImage });
@@ -878,7 +911,12 @@ mod tests {
         v.act(Act::Open(idx(&v, "bad.png")), &ctx);
         assert!(v.open.as_ref().is_some_and(|s| s.path.ends_with("good.png")));
         assert_eq!(v.sel, Some(idx(&v, "good.png")));
-        assert!(v.status.as_ref().is_some_and(|(t, _)| t.starts_with("Не открылось")));
+        let st = v.status.as_ref().unwrap();
+        assert!(st.text.starts_with("Не открылось"));
+        // ошибку держим дольше, чем «Скопировано»
+        assert!(st.until > Instant::now() + Duration::from_secs(3));
+        v.say("Скопировано");
+        assert!(v.status.as_ref().unwrap().until < Instant::now() + Duration::from_secs(3));
     }
 
     #[test]
@@ -903,7 +941,9 @@ mod tests {
         let dir2 = dir.clone();
         let mut v = Viewer::at(&ctx, Box::new(move || dir2.clone()), Some(String::new()));
         v.act(Act::Open(0), &ctx);
+        v.tool = Tool::Fill;
         v.act(Act::Step(true), &ctx);
+        assert!(v.tool == Tool::Fill); // инструмент при листании не сбрасывается
         assert!(v.open.as_ref().is_some_and(|s| s.path.ends_with("c.png")));
         assert_eq!(v.sel, Some(2));
         // дальше картинок нет — остаёмся на месте
@@ -911,5 +951,37 @@ mod tests {
         assert!(v.open.as_ref().is_some_and(|s| s.path.ends_with("c.png")));
         v.act(Act::Step(false), &ctx);
         assert!(v.open.as_ref().is_some_and(|s| s.path.ends_with("a.png")));
+    }
+
+    #[test]
+    fn pressed_once_ignores_key_repeat() {
+        let key = |pressed, repeat| egui::Event::Key { key: Key::Escape, physical_key: None, pressed, repeat, modifiers: egui::Modifiers::NONE };
+        assert!(pressed_once(&[key(true, false)], Key::Escape));
+        assert!(!pressed_once(&[key(true, true)], Key::Escape)); // клавишу держат
+        assert!(!pressed_once(&[key(false, false)], Key::Escape));
+        assert!(!pressed_once(&[key(true, false)], Key::Enter));
+    }
+
+    #[test]
+    fn too_small_mark_is_not_a_mark() {
+        assert!(too_small(pos2(5.0, 5.0), pos2(6.0, 5.0)));
+        assert!(!too_small(pos2(5.0, 5.0), pos2(5.0, 8.0)));
+    }
+
+    #[test]
+    fn marked_copy_goes_to_folder_shown_now() {
+        use std::{cell::RefCell, rc::Rc};
+        let (a, b) = (crate::files::tests::tmp("save-dir-a"), crate::files::tests::tmp("save-dir-b"));
+        image::RgbaImage::new(4, 4).save(a.join("a.png")).unwrap();
+        let now = Rc::new(RefCell::new(a.clone()));
+        let now2 = now.clone();
+        let ctx = egui::Context::default();
+        let mut v = Viewer::at(&ctx, Box::new(move || now2.borrow().clone()), Some(String::new()));
+        v.act(Act::Open(0), &ctx);
+        assert_eq!(v.save_dir(), a);
+        // папку сменили в меню трея, окно перечитало её
+        *now.borrow_mut() = b.clone();
+        v.rescan();
+        assert_eq!(v.save_dir(), b);
     }
 }

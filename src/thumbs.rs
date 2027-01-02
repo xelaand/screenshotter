@@ -35,6 +35,31 @@ pub fn load(path: &Path, video: bool) -> Option<RgbaImage> {
     Some(image::imageops::thumbnail(&img, w, h))
 }
 
+/// Запускает команду и ждёт её не дольше `limit`; зависшую убивает, чтобы она
+/// не остановила всю очередь эскизов. `true` — команда завершилась сама и успешно.
+#[cfg(target_os = "macos")]
+fn run_limited(cmd: &mut std::process::Command, limit: std::time::Duration) -> bool {
+    let Ok(mut child) = cmd.spawn() else { return false };
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if start.elapsed() < limit => std::thread::sleep(std::time::Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
+/// Сбой декодера на одном файле не должен убить поток эскизов: остальные
+/// файлы остались бы без эскизов до перезапуска окна.
+fn guarded(load: impl FnOnce() -> Option<RgbaImage>) -> Option<RgbaImage> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(load)).ok().flatten()
+}
+
 /// Системная миниатюра видео — та же, что в Finder.
 #[cfg(target_os = "macos")]
 fn video_thumb(path: &Path) -> Option<RgbaImage> {
@@ -46,14 +71,16 @@ fn video_thumb(path: &Path) -> Option<RgbaImage> {
         N.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).ok()?;
-    let _ = std::process::Command::new("qlmanage")
-        .args(["-t", "-s", &SIDE.to_string(), "-o"])
-        .arg(&dir)
-        .arg(path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    run_limited(
+        std::process::Command::new("qlmanage")
+            .args(["-t", "-s", &SIDE.to_string(), "-o"])
+            .arg(&dir)
+            .arg(path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+        std::time::Duration::from_secs(10),
+    );
     // qlmanage кладёт рядом `<имя файла>.png`
     let mut name = path.file_name()?.to_owned();
     name.push(".png");
@@ -149,7 +176,7 @@ impl Thumbs {
                         }
                     }
                 };
-                let img = load(&id.0, video);
+                let img = guarded(|| load(&id.0, video));
                 if tx.send((id, img)).is_err() {
                     return; // окно закрылось
                 }
@@ -251,5 +278,21 @@ mod tests {
     fn oldest_picks_least_recently_used() {
         assert_eq!(oldest([('a', 5), ('b', 1), ('c', 3)].into_iter(), 2), ['b', 'c']);
         assert!(oldest([('a', 5)].into_iter(), 0).is_empty());
+    }
+
+    #[test]
+    fn guarded_turns_panic_into_none() {
+        assert!(guarded(|| panic!("декодер упал")).is_none());
+        assert!(guarded(|| Some(RgbaImage::new(1, 1))).is_some());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn run_limited_kills_command_that_hangs() {
+        use std::{process::Command, time::{Duration, Instant}};
+        let t = Instant::now();
+        assert!(!run_limited(Command::new("sleep").arg("5"), Duration::from_millis(200)));
+        assert!(t.elapsed() < Duration::from_secs(2));
+        assert!(run_limited(&mut Command::new("true"), Duration::from_secs(5)));
     }
 }

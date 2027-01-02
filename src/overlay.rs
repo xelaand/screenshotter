@@ -256,13 +256,7 @@ impl Overlay {
 
         marks::bake(&mut out, &self.marks, |p| pos2(p.x * k - x0 as f32, p.y * k - y0 as f32), k);
 
-        let dir = config::folder();
-        std::fs::create_dir_all(&dir)?;
-        let path = dir.join(format!(
-            "shot_{}.png",
-            chrono::Local::now().format("%Y-%m-%d_%H-%M-%S")
-        ));
-        out.save(&path)?;
+        let path = crate::files::save_png(&out, &config::folder(), chrono::Local::now())?;
         arboard::Clipboard::new()?.set_image(arboard::ImageData {
             width: w as usize,
             height: h as usize,

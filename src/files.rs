@@ -39,16 +39,29 @@ pub fn list(dir: &Path) -> Vec<Entry> {
     out
 }
 
-/// Имя для нового снимка; существующий файл не затирает — дописывает `_2`, `_3`…
-pub fn fresh_shot_path(dir: &Path, now: chrono::DateTime<chrono::Local>) -> PathBuf {
+/// Пишет снимок новым файлом `shot_<время>.png` в `dir` (папка создаётся).
+/// Существующий файл не затирает: имя занято — дописывает `_2`, `_3`…
+/// Файл создаётся с запретом на перезапись, так что два сохранения в одну секунду
+/// — из прицела и из просмотрщика — получают разные имена.
+pub fn save_png(
+    img: &image::RgbaImage,
+    dir: &Path,
+    now: chrono::DateTime<chrono::Local>,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(dir)?;
     let stem = format!("shot_{}", now.format("%Y-%m-%d_%H-%M-%S"));
-    let mut path = dir.join(format!("{stem}.png"));
-    let mut n = 2;
-    while path.exists() {
-        path = dir.join(format!("{stem}_{n}.png"));
-        n += 1;
-    }
-    path
+    let mut n = 1;
+    let (path, file) = loop {
+        let name = if n == 1 { format!("{stem}.png") } else { format!("{stem}_{n}.png") };
+        let path = dir.join(name);
+        match std::fs::File::options().write(true).create_new(true).open(&path) {
+            Ok(file) => break (path, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e.into()),
+        }
+    };
+    img.write_to(&mut std::io::BufWriter::new(file), image::ImageFormat::Png)?;
+    Ok(path)
 }
 
 /// Размер файла по-человечески: «512 Б», «340 КБ», «1,2 МБ».
@@ -115,14 +128,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn fresh_shot_path_never_points_at_existing_file() {
-        let dir = tmp("fresh");
+    fn save_png_never_reuses_existing_name() {
+        let dir = tmp("fresh").join("new-folder"); // папки ещё нет — создаётся
         let now = chrono::Local.with_ymd_and_hms(2027, 1, 2, 14, 3, 12).unwrap();
-        assert_eq!(fresh_shot_path(&dir, now), dir.join("shot_2027-01-02_14-03-12.png"));
-        std::fs::write(dir.join("shot_2027-01-02_14-03-12.png"), b"x").unwrap();
-        assert_eq!(fresh_shot_path(&dir, now), dir.join("shot_2027-01-02_14-03-12_2.png"));
-        std::fs::write(dir.join("shot_2027-01-02_14-03-12_2.png"), b"x").unwrap();
-        assert_eq!(fresh_shot_path(&dir, now), dir.join("shot_2027-01-02_14-03-12_3.png"));
+        let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255]));
+        let names: Vec<_> = (0..3).map(|_| save_png(&img, &dir, now).unwrap()).collect();
+        assert_eq!(names[0], dir.join("shot_2027-01-02_14-03-12.png"));
+        assert_eq!(names[1], dir.join("shot_2027-01-02_14-03-12_2.png"));
+        assert_eq!(names[2], dir.join("shot_2027-01-02_14-03-12_3.png"));
+        assert_eq!(image::open(&names[0]).unwrap().to_rgba8(), img);
     }
 
     #[test]
