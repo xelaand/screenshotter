@@ -1,4 +1,4 @@
-// Системная миниатюра видео на Windows — та же, что в Проводнике.
+// The system preview image of a video on Windows, the same as in Explorer.
 
 use std::{ffi::c_void, path::Path};
 
@@ -16,10 +16,10 @@ use windows::{
     core::HSTRING,
 };
 
-/// Миниатюра не больше `side` по большей стороне; `None` — система её не дала.
+/// A preview image no larger than `side` on its longer side; `None` means the system did not provide one.
 pub fn video_thumb(path: &Path, side: u32) -> Option<RgbaImage> {
     unsafe {
-        // COM нужен в каждом потоке; повторный вызов в том же потоке безвреден
+        // COM is needed in every thread; a repeated call in the same thread is harmless
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let factory: IShellItemImageFactory =
             SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).ok()?;
@@ -31,7 +31,7 @@ pub fn video_thumb(path: &Path, side: u32) -> Option<RgbaImage> {
     }
 }
 
-/// Пиксели картинки Windows: строки сверху вниз, BGRA → RGBA.
+/// Pixels of a Windows bitmap: rows top to bottom, BGRA → RGBA.
 unsafe fn pixels(bitmap: HBITMAP) -> Option<RgbaImage> {
     unsafe {
         let mut bm = BITMAP::default();
@@ -48,7 +48,7 @@ unsafe fn pixels(bitmap: HBITMAP) -> Option<RgbaImage> {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: w,
-                biHeight: -h, // отрицательная высота — строки сверху вниз
+                biHeight: -h, // negative height means rows go top to bottom
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB.0,
@@ -65,7 +65,7 @@ unsafe fn pixels(bitmap: HBITMAP) -> Option<RgbaImage> {
         }
         for px in buf.chunks_exact_mut(4) {
             px.swap(0, 2);
-            px[3] = 255; // кадр видео непрозрачен, а альфа в таких картинках бывает нулевой
+            px[3] = 255; // a video frame is opaque, yet alpha in such bitmaps can be zero
         }
         RgbaImage::from_raw(w as u32, h as u32, buf)
     }

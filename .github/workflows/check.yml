@@ -1,4 +1,4 @@
-# Проверка, что программа собирается и тесты проходят на обеих системах.
+# Checks that the app builds and the tests pass on both systems.
 name: check
 
 on:

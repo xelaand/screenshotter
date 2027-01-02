@@ -1,4 +1,4 @@
-// Эскизы снимков и видео: считаются в фоновом потоке, живут только в памяти.
+// Thumbnails of screenshots and videos: computed in a background thread, kept only in memory.
 
 use std::{
     collections::HashMap,
@@ -12,10 +12,10 @@ use image::RgbaImage;
 
 use crate::files::Entry;
 
-/// Большая сторона эскиза в пикселях.
+/// The longer side of a thumbnail in pixels.
 pub const SIDE: u32 = 256;
 
-/// Вписывает `w`×`h` в квадрат `max`, сохраняя пропорции; мелкое не увеличивает.
+/// Fits `w`×`h` into a `max` square, keeping the aspect ratio; does not enlarge small ones.
 pub fn fit(w: u32, h: u32, max: u32) -> (u32, u32) {
     let big = w.max(h);
     if big <= max {
@@ -25,7 +25,7 @@ pub fn fit(w: u32, h: u32, max: u32) -> (u32, u32) {
     (side(w), side(h))
 }
 
-/// Эскиз файла; `None` — файл не читается или у видео нет миниатюры.
+/// Thumbnail of a file; `None` means the file cannot be read or the video has no preview image.
 pub fn load(path: &Path, video: bool) -> Option<RgbaImage> {
     let img = if video { video_thumb(path)? } else { image::open(path).ok()?.to_rgba8() };
     let (w, h) = fit(img.width(), img.height(), SIDE);
@@ -35,8 +35,8 @@ pub fn load(path: &Path, video: bool) -> Option<RgbaImage> {
     Some(image::imageops::thumbnail(&img, w, h))
 }
 
-/// Запускает команду и ждёт её не дольше `limit`; зависшую убивает, чтобы она
-/// не остановила всю очередь эскизов. `true` — команда завершилась сама и успешно.
+/// Runs a command and waits for it no longer than `limit`; a hung one is killed so that it
+/// does not stall the whole thumbnail queue. `true` means the command finished on its own and successfully.
 #[cfg(target_os = "macos")]
 fn run_limited(cmd: &mut std::process::Command, limit: std::time::Duration) -> bool {
     let Ok(mut child) = cmd.spawn() else { return false };
@@ -54,13 +54,13 @@ fn run_limited(cmd: &mut std::process::Command, limit: std::time::Duration) -> b
     }
 }
 
-/// Сбой декодера на одном файле не должен убить поток эскизов: остальные
-/// файлы остались бы без эскизов до перезапуска окна.
+/// A decoder failure on one file must not kill the thumbnail thread: the remaining
+/// files would be left without thumbnails until the window is restarted.
 fn guarded(load: impl FnOnce() -> Option<RgbaImage>) -> Option<RgbaImage> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(load)).ok().flatten()
 }
 
-/// Системная миниатюра видео — та же, что в Finder.
+/// The system preview image of a video, the same as in Finder.
 #[cfg(target_os = "macos")]
 fn video_thumb(path: &Path) -> Option<RgbaImage> {
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -81,7 +81,7 @@ fn video_thumb(path: &Path) -> Option<RgbaImage> {
             .stderr(std::process::Stdio::null()),
         std::time::Duration::from_secs(10),
     );
-    // qlmanage кладёт рядом `<имя файла>.png`
+    // qlmanage puts `<file name>.png` next to it
     let mut name = path.file_name()?.to_owned();
     name.push(".png");
     let img = image::open(dir.join(name)).ok().map(|i| i.to_rgba8());
@@ -93,7 +93,7 @@ fn video_thumb(path: &Path) -> Option<RgbaImage> {
 #[path = "thumbs_win.rs"]
 mod win;
 
-/// Системная миниатюра видео — та же, что в Проводнике.
+/// The system preview image of a video, the same as in Explorer.
 #[cfg(windows)]
 fn video_thumb(path: &Path) -> Option<RgbaImage> {
     win::video_thumb(path, SIDE)
@@ -104,8 +104,8 @@ fn video_thumb(_: &Path) -> Option<RgbaImage> {
     None
 }
 
-/// Очередь запросов: последний запрошенный отдаётся первым — то, что человек видит
-/// сейчас, важнее того, что он уже прокрутил.
+/// Request queue: the most recently requested is served first, since what the person sees
+/// now matters more than what they have already scrolled past.
 pub struct Queue<K>(Vec<K>);
 
 impl<K> Default for Queue<K> {
@@ -115,7 +115,7 @@ impl<K> Default for Queue<K> {
 }
 
 impl<K: PartialEq> Queue<K> {
-    /// Повторный запрос переносит ключ наверх.
+    /// A repeated request moves the key to the top.
     pub fn push(&mut self, k: K) {
         self.0.retain(|x| *x != k);
         self.0.push(k);
@@ -126,10 +126,10 @@ impl<K: PartialEq> Queue<K> {
     }
 }
 
-/// Сколько эскизов держим в памяти (около 160 КБ каждый).
+/// How many thumbnails we keep in memory (about 160 KB each).
 const KEEP: usize = 600;
 
-/// `n` ключей, к которым не обращались дольше всего.
+/// The `n` keys that have gone unaccessed the longest.
 fn oldest<K>(stamps: impl Iterator<Item = (K, u64)>, n: usize) -> Vec<K> {
     let mut all: Vec<(K, u64)> = stamps.collect();
     all.sort_by_key(|(_, t)| *t);
@@ -148,13 +148,13 @@ enum State {
     Failed,
 }
 
-/// Файл и время его изменения: переписанный файл получает новый эскиз.
+/// A file and its modification time: a rewritten file gets a new thumbnail.
 type Id = (PathBuf, SystemTime);
 type Job = (Id, bool);
 
 pub struct Thumbs {
     ctx: egui::Context,
-    cache: HashMap<Id, (State, u64)>, // эскиз и когда его спрашивали в последний раз
+    cache: HashMap<Id, (State, u64)>, // the thumbnail and when it was last requested
     clock: u64,
     jobs: Arc<(Mutex<Queue<Job>>, Condvar)>,
     done: mpsc::Receiver<(Id, Option<RgbaImage>)>,
@@ -178,7 +178,7 @@ impl Thumbs {
                 };
                 let img = guarded(|| load(&id.0, video));
                 if tx.send((id, img)).is_err() {
-                    return; // окно закрылось
+                    return; // the window was closed
                 }
                 ctx2.request_repaint();
             }
@@ -186,10 +186,10 @@ impl Thumbs {
         Self { ctx: ctx.clone(), cache: HashMap::new(), clock: 0, jobs, done }
     }
 
-    /// Эскиз файла; первый вызов ставит файл в очередь.
+    /// Thumbnail of a file; the first call puts the file in the queue.
     pub fn get(&mut self, e: &Entry) -> Thumb<'_> {
         while let Ok((id, img)) = self.done.try_recv() {
-            // эскиз файла, которого уже нет в папке, не нужен
+            // a thumbnail of a file that is no longer in the folder is not needed
             let Some(slot) = self.cache.get_mut(&id) else { continue };
             slot.0 = match img {
                 Some(img) => {
@@ -206,7 +206,7 @@ impl Thumbs {
         if let Some(slot) = self.cache.get_mut(&id) {
             slot.1 = self.clock;
         } else {
-            // при прокрутке большой папки память не растёт без конца: давно не виденное выбрасываем
+            // when scrolling a large folder memory does not grow without end: what has not been seen for long is dropped
             if self.cache.len() >= KEEP {
                 for old in oldest(self.cache.iter().map(|(k, v)| (k.clone(), v.1)), KEEP / 4) {
                     self.cache.remove(&old);
@@ -223,7 +223,7 @@ impl Thumbs {
         }
     }
 
-    /// Выбрасывает эскизы файлов, которых больше нет в папке.
+    /// Drops thumbnails of files that are no longer in the folder.
     pub fn forget(&mut self, keep: &[Entry]) {
         let keep: std::collections::HashSet<(&Path, SystemTime)> =
             keep.iter().map(|e| (e.path.as_path(), e.modified)).collect();

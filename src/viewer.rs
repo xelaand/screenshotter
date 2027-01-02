@@ -1,4 +1,4 @@
-// Просмотрщик папки снимков: список, эскизы, одно изображение.
+// Viewer for the screenshots folder: list, thumbnails, single image.
 
 use std::{
     borrow::Cow,
@@ -16,11 +16,11 @@ use crate::{
     thumbs::{self, Thumb, Thumbs},
 };
 
-const CELL: egui::Vec2 = vec2(176.0, 150.0); // ячейка сетки эскизов
-const ROW: f32 = 44.0; // строка списка
-const TILE: Color32 = Color32::from_gray(40); // плитка на месте эскиза, которого нет
+const CELL: egui::Vec2 = vec2(176.0, 150.0); // thumbnail grid cell
+const ROW: f32 = 44.0; // list row
+const TILE: Color32 = Color32::from_gray(40); // tile in place of a missing thumbnail
 
-/// Папка, которую показываем. `SHOT_TEST_DIR` подменяет её для самопроверки.
+/// The folder being shown. `SHOT_TEST_DIR` overrides it for the self-test.
 fn folder() -> PathBuf {
     std::env::var_os("SHOT_TEST_DIR").map(PathBuf::from).unwrap_or_else(config::folder)
 }
@@ -31,7 +31,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             .with_title("Screenshotter")
             .with_inner_size([960.0, 640.0])
             .with_min_inner_size([480.0, 320.0])
-            // пустой значок — «оставить значок программы»; иначе eframe ставит свой
+            // an empty icon means "keep the program's icon"; otherwise eframe sets its own
             .with_icon(egui::IconData::default()),
         event_loop_builder: regular_app(),
         ..Default::default()
@@ -40,8 +40,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// На macOS программа помечена как живущая без Dock; просмотрщик — обычное окно
-/// со значком в Dock, пока открыт.
+/// On macOS the program is marked as living without the Dock; the viewer is a regular window
+/// with a Dock icon while it is open.
 fn regular_app() -> Option<eframe::EventLoopBuilderHook> {
     #[cfg(target_os = "macos")]
     return Some(Box::new(|b| {
@@ -53,8 +53,8 @@ fn regular_app() -> Option<eframe::EventLoopBuilderHook> {
     None
 }
 
-/// Значок в заголовке окна — тот же, что у exe. Без этого Windows рисует там
-/// свой значок «программа», хотя в панели задач значок правильный.
+/// The icon in the window title bar is the same as the exe's. Without this Windows draws
+/// its own generic "program" icon there, even though the taskbar icon is correct.
 #[cfg(windows)]
 fn set_title_icon(cc: &eframe::CreationContext<'_>) {
     use windows::{
@@ -73,7 +73,7 @@ fn set_title_icon(cc: &eframe::CreationContext<'_>) {
     unsafe {
         let hwnd = HWND(w.hwnd.get() as *mut _);
         let exe = HINSTANCE(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE) as *mut _);
-        // значок встроен в exe под номером 1 (см. build.rs)
+        // the icon is embedded in the exe as number 1 (see build.rs)
         let (cx, cy) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
         if let Ok(icon) = LoadImageW(Some(exe), PCWSTR(std::ptr::without_provenance(1)), IMAGE_ICON, cx, cy, LR_SHARED) {
             SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(icon.0 as isize)));
@@ -81,8 +81,8 @@ fn set_title_icon(cc: &eframe::CreationContext<'_>) {
     }
 }
 
-/// Трей пишет строку в наш stdin, когда окно просят открыть повторно:
-/// разворачиваемся и выходим вперёд. Конец stdin (трей вышел) окно не закрывает.
+/// The tray writes a line to our stdin when the window is asked to open again:
+/// we restore and come to the front. End of stdin (the tray exited) does not close the window.
 fn raise_on_request(ctx: egui::Context) {
     std::thread::spawn(move || {
         let mut line = String::new();
@@ -91,7 +91,7 @@ fn raise_on_request(ctx: egui::Context) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             ctx.request_repaint();
-            // свёрнутое окно фокус не берёт, а разворачивается оно не сразу — просим ещё раз
+            // a minimized window does not take focus, and it does not restore immediately, so we ask again
             std::thread::sleep(Duration::from_millis(500));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             ctx.request_repaint();
@@ -99,7 +99,7 @@ fn raise_on_request(ctx: egui::Context) {
     });
 }
 
-/// Движение выделения стрелками в сетке из `cols` столбцов (в списке `cols = 1`).
+/// Moves the selection with the arrow keys in a grid of `cols` columns (in the list `cols = 1`).
 fn step(sel: Option<usize>, len: usize, cols: usize, key: Key) -> Option<usize> {
     if len == 0 {
         return None;
@@ -111,15 +111,15 @@ fn step(sel: Option<usize>, len: usize, cols: usize, key: Key) -> Option<usize> 
         Key::ArrowRight => (i + 1).min(last),
         Key::ArrowUp if i >= cols => i - cols,
         Key::ArrowDown if i + cols <= last => i + cols,
-        // из предпоследнего ряда под пустое место — на последний файл
+        // from the second-to-last row down into an empty spot: go to the last file
         Key::ArrowDown if i / cols < last / cols => last,
         _ => i,
     })
 }
 
-/// Просили ли в этом кадре «копировать»; `Some(true)` — с Shift, то есть путь.
-/// ⌘C и ⌘⇧C приходят одним событием без клавиш. Shift берём из состояния клавиатуры,
-/// а если всё уже отпущено — из события самой клавиши C.
+/// Whether "copy" was requested in this frame; `Some(true)` means with Shift, i.e. the path.
+/// ⌘C and ⌘⇧C arrive as a single event without keys. Shift is taken from the keyboard state,
+/// or, if everything is already released, from the event of the C key itself.
 fn copy_request(events: &[egui::Event], now: egui::Modifiers) -> Option<bool> {
     if !events.iter().any(|e| matches!(e, egui::Event::Copy)) {
         return None;
@@ -128,7 +128,7 @@ fn copy_request(events: &[egui::Event], now: egui::Modifiers) -> Option<bool> {
     Some(now.shift || in_key)
 }
 
-/// После перечитывания папки выделение остаётся на том же файле.
+/// After the folder is re-read the selection stays on the same file.
 fn reselect(old: Option<&Path>, entries: &[Entry]) -> Option<usize> {
     let old = old?;
     entries.iter().position(|e| e.path == old)
@@ -148,7 +148,7 @@ fn copy_image(path: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 fn copy_path(path: &Path) -> Result<(), Box<dyn Error>> {
-    // путь к файлу, которого уже нет, никому не нужен
+    // nobody needs a path to a file that no longer exists
     if !path.exists() {
         return Err("файла больше нет".into());
     }
@@ -156,25 +156,25 @@ fn copy_path(path: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Итог последнего действия и до какого момента его показывать.
+/// The result of the last action and until when to show it.
 #[derive(Clone)]
 struct Status {
     text: String,
     until: Instant,
 }
 
-/// Нажали ли клавишу в этом кадре. Автоповтор не считается: удержанный Esc
-/// не должен сначала вернуть к списку, а потом закрыть окно.
+/// Whether the key was pressed in this frame. Auto-repeat does not count: a held Esc
+/// must not first return to the list and then close the window.
 fn pressed_once(events: &[egui::Event], wanted: Key) -> bool {
     events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, .. } if *key == wanted))
 }
 
-/// Протяжка короче двух точек — это щелчок, а не пометка.
+/// A drag shorter than two points is a click, not a mark.
 fn too_small(a: Pos2, b: Pos2) -> bool {
     (b - a).length() < 2.0
 }
 
-/// Нижняя строка справа: итог последнего действия.
+/// Bottom line, on the right: the result of the last action.
 fn status_ui(ui: &mut egui::Ui, status: &Option<Status>) {
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if let Some(st) = status
@@ -186,15 +186,15 @@ fn status_ui(ui: &mut egui::Ui, status: &Option<Status>) {
     });
 }
 
-/// Открывает файл программой по умолчанию (видео — системным проигрывателем),
-/// папку — в Finder или Проводнике.
+/// Opens a file with the default program (a video with the system player),
+/// a folder in Finder or Explorer.
 #[cfg(not(windows))]
 pub fn open_in_system(path: &Path) -> std::io::Result<()> {
     std::process::Command::new("open").arg(path).spawn().map(drop)
 }
 
-/// На Windows — через оболочку, а не `explorer <путь>`: тот путь с запятой
-/// разбирает как свои параметры и вместо файла молча открывает «Документы».
+/// On Windows this goes through the shell, not `explorer <path>`: the latter parses a path with
+/// a comma as its own parameters and silently opens "Documents" instead of the file.
 #[cfg(windows)]
 pub fn open_in_system(path: &Path) -> std::io::Result<()> {
     use windows::{
@@ -203,11 +203,11 @@ pub fn open_in_system(path: &Path) -> std::io::Result<()> {
     };
     let file = HSTRING::from(path.as_os_str());
     let r = unsafe { ShellExecuteW(None, PCWSTR::null(), &file, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
-    // успех — значение больше 32, иначе система уже записала код ошибки
+    // success is a value greater than 32; otherwise the system has already recorded the error code
     if r.0 as usize > 32 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
 
-/// Путь для показа: домашняя папка сокращена до `~`.
+/// Path for display: the home folder is shortened to `~`.
 fn short(path: &Path) -> String {
     match dirs::home_dir().and_then(|h| path.strip_prefix(h).ok().map(Path::to_path_buf)) {
         Some(rest) => Path::new("~").join(rest).to_string_lossy().into_owned(),
@@ -219,7 +219,7 @@ fn name(e: &Entry) -> String {
     e.path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-/// Эскиз, вписанный в `area`; у видео поверх — значок ▶.
+/// A thumbnail fitted into `area`; a video gets a ▶ icon on top.
 fn paint_thumb(p: &egui::Painter, area: Rect, thumb: Thumb<'_>, video: bool) {
     match thumb {
         Thumb::Ready(t) => {
@@ -247,7 +247,7 @@ fn paint_thumb(p: &egui::Painter, area: Rect, thumb: Thumb<'_>, video: bool) {
     }
 }
 
-/// Подпись, обрезанная многоточием; клики сквозь неё доходят до ячейки.
+/// A label truncated with an ellipsis; clicks pass through it to the cell.
 fn caption(ui: &mut egui::Ui, rect: Rect, text: String, size: f32, centered: bool) {
     let layout = if centered {
         Layout::top_down(Align::Center)
@@ -258,8 +258,8 @@ fn caption(ui: &mut egui::Ui, rect: Rect, text: String, size: f32, centered: boo
     ui.add(egui::Label::new(egui::RichText::new(text).size(size)).truncate().selectable(false));
 }
 
-/// Где рисуется картинка: по центру `area`, целиком, не крупнее 1:1
-/// (пиксель картинки — пиксель экрана; `ppp` — пикселей экрана на точку).
+/// Where the image is drawn: centered in `area`, in full, no larger than 1:1
+/// (an image pixel is a screen pixel; `ppp` is screen pixels per point).
 fn place(img: Vec2, area: Rect, ppp: f32) -> Rect {
     let native = img / ppp;
     let size = if native.x <= area.width() && native.y <= area.height() {
@@ -272,18 +272,18 @@ fn place(img: Vec2, area: Rect, ppp: f32) -> Rect {
     Rect::from_center_size(area.center(), size)
 }
 
-/// Точка окна → пиксель картинки, показанной в `shown`; за край не выходит.
+/// Window point → pixel of the image shown in `shown`; never goes past the edge.
 fn to_img(p: Pos2, shown: Rect, img: Vec2) -> Pos2 {
     let v = (p - shown.min) * img / shown.size();
     pos2(v.x.clamp(0.0, img.x), v.y.clamp(0.0, img.y))
 }
 
-/// Пиксель картинки → точка окна.
+/// Image pixel → window point.
 fn to_screen(p: Pos2, shown: Rect, img: Vec2) -> Pos2 {
     shown.min + p.to_vec2() * shown.size() / img
 }
 
-/// Ближайшая картинка в нужную сторону; видео пропускаются.
+/// The nearest image in the given direction; videos are skipped.
 fn neighbour(entries: &[Entry], i: usize, forward: bool) -> Option<usize> {
     if forward {
         (i + 1..entries.len()).find(|j| !entries[*j].video)
@@ -292,7 +292,7 @@ fn neighbour(entries: &[Entry], i: usize, forward: bool) -> Option<usize> {
     }
 }
 
-/// Копия картинки с пометками, записанная новым файлом в `dir`. Исходник не трогает.
+/// A copy of the image with marks, written as a new file in `dir`. Does not touch the original.
 fn save_marked(
     src: &image::RgbaImage,
     marks: &[Mark],
@@ -305,7 +305,7 @@ fn save_marked(
     Ok((path, out))
 }
 
-/// Открытая картинка. Пометки и начало протяжки — в пикселях картинки.
+/// The open image. Marks and the drag start are in image pixels.
 struct Single {
     path: PathBuf,
     img: image::RgbaImage,
@@ -316,7 +316,7 @@ struct Single {
 
 impl Single {
     fn new(ctx: &egui::Context, path: PathBuf, img: image::RgbaImage) -> Self {
-        // картинка больше предела текстуры показывается уменьшенной; пометки идут на исходник
+        // an image larger than the texture limit is shown downscaled; marks go onto the original
         let max = ctx.input(|i| i.max_texture_side) as u32;
         let (w, h) = thumbs::fit(img.width(), img.height(), max);
         let small;
@@ -346,11 +346,11 @@ enum Act {
     CopyImage,
     CopyPath,
     Close,
-    // в виде «одно изображение»
+    // in the single-image view
     Back,
-    Step(bool), // к следующей (true) или предыдущей картинке
+    Step(bool), // to the next (true) or previous image
     Undo,
-    Done, // пометки — в новый файл и в буфер
+    Done, // marks go to a new file and to the clipboard
 }
 
 struct Viewer {
@@ -362,13 +362,13 @@ struct Viewer {
     open: Option<Single>,
     thumbs: Thumbs,
     status: Option<Status>,
-    tool: Tool, // выбранный инструмент пометок; общий для всех картинок
+    tool: Tool, // the selected marks tool; shared by all images
     focused: bool,
-    cols: usize, // столбцов в сетке на прошлом кадре
-    reveal: bool, // прокрутить к выделенному
-    scroll: (f32, f32), // прокрутка и высота видимой части на прошлом кадре
+    cols: usize, // columns in the grid on the previous frame
+    reveal: bool, // scroll to the selected item
+    scroll: (f32, f32), // scroll offset and height of the visible part on the previous frame
     started: Instant,
-    test: Option<String>, // SHOT_TEST=файл: снять окно и закрыться
+    test: Option<String>, // SHOT_TEST=file: capture the window and close
 }
 
 impl Viewer {
@@ -382,7 +382,7 @@ impl Viewer {
         Self::at(&cc.egui_ctx, Box::new(folder), test)
     }
 
-    /// `folder` спрашивается при каждом перечитывании: папку могли сменить в меню трея.
+    /// `folder` is queried on every re-read: the folder may have been changed in the tray menu.
     fn at(ctx: &egui::Context, folder: Box<dyn Fn() -> PathBuf>, test: Option<String>) -> Self {
         let dir = folder();
         Self {
@@ -420,13 +420,13 @@ impl Viewer {
         self.status = Some(Status { text: text.into(), until: Instant::now() + Duration::from_secs(2) });
     }
 
-    /// Ошибку держим дольше: её ещё надо успеть прочитать.
+    /// An error is kept longer: one still needs time to read it.
     fn fail(&mut self, text: impl Into<String>) {
         self.status = Some(Status { text: text.into(), until: Instant::now() + Duration::from_secs(5) });
     }
 
-    /// Куда пишется картинка с пометками: в папку, которая показана сейчас
-    /// (её могли сменить в меню трея, пока картинка была открыта).
+    /// Where the image with marks is written: to the folder that is shown right now
+    /// (it may have been changed in the tray menu while the image was open).
     fn save_dir(&self) -> PathBuf {
         match std::env::var_os("SHOT_TEST_OUT").filter(|_| self.test.is_some()) {
             Some(d) => PathBuf::from(d),
@@ -434,8 +434,8 @@ impl Viewer {
         }
     }
 
-    /// Итог копирования — в нижнюю строку; после ошибки перечитываем папку:
-    /// скорее всего, файл убрали снаружи.
+    /// The copy result goes to the bottom line; after an error we re-read the folder:
+    /// most likely the file was removed from outside.
     fn report(&mut self, r: Result<(), Box<dyn Error>>) {
         match r {
             Ok(()) => self.say("Скопировано"),
@@ -462,7 +462,7 @@ impl Viewer {
                             self.sel = Some(i);
                             self.open = Some(s);
                         }
-                        // выделение остаётся на прежнем файле: он и открыт, если открыт
+                        // the selection stays on the same file: that is the one open, if any is
                         Err(err) => {
                             self.fail(format!("Не открылось: {err}"));
                             self.rescan();
@@ -471,7 +471,7 @@ impl Viewer {
                 }
             }
             Act::CopyImage => {
-                // открытая картинка уже в памяти
+                // the open image is already in memory
                 if let Some(s) = &self.open {
                     let r = set_clipboard_image(&s.img);
                     self.report(r);
@@ -489,7 +489,7 @@ impl Viewer {
             }
             Act::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Act::Step(forward) => {
-                // картинку, которая не открывается, перешагиваем: иначе за неё не пройти
+                // an image that fails to open is stepped over: otherwise there is no getting past it
                 let mut i = self.sel;
                 while let Some(j) = i.and_then(|i| neighbour(&self.entries, i, forward)) {
                     if let Ok(s) = Single::open(ctx, &self.entries[j].path) {
@@ -513,11 +513,11 @@ impl Viewer {
         }
     }
 
-    /// Пометки наносятся на копию: новый файл в папке снимков, он же в буфер и на экран.
+    /// Marks are applied to a copy: a new file in the screenshots folder, which also goes to the clipboard and onto the screen.
     fn done(&mut self, ctx: &egui::Context) {
         let dir = self.save_dir();
         let Some(s) = &self.open else { return };
-        // толщина линий — как у снимка, сделанного на этом экране
+        // line thickness is the same as for a screenshot taken on this screen
         match save_marked(&s.img, &s.marks, ctx.pixels_per_point(), &dir) {
             Ok((path, out)) => {
                 match set_clipboard_image(&out) {
@@ -533,7 +533,7 @@ impl Viewer {
         }
     }
 
-    /// Одно изображение: картинка во всё окно и панель пометок.
+    /// Single image: the image filling the whole window and the marks panel.
     fn single_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> Option<Act> {
         let mut act = None;
         let marked = self.open.as_ref().is_some_and(|s| !s.marks.is_empty());
@@ -552,7 +552,7 @@ impl Viewer {
         } else if undo {
             act = Some(Act::Undo);
         } else if left || right {
-            // несохранённые пометки при листании отбрасываются молча
+            // unsaved marks are silently discarded when paging
             act = Some(Act::Step(right));
         }
 
@@ -599,11 +599,11 @@ impl Viewer {
             ui.add_space(6.0);
         });
 
-        // внизу — только итог последнего действия
+        // at the bottom: only the result of the last action
         egui::Panel::bottom("single-bottom").show(ui, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(""); // держит высоту строки, пока сообщения нет
+                ui.label(""); // keeps the line height while there is no message
                 status_ui(ui, &status);
             });
             ui.add_space(6.0);
@@ -616,7 +616,7 @@ impl Viewer {
             let resp = ui.allocate_rect(area, Sense::drag());
             let p = ui.painter().with_clip_rect(shown);
             p.image(s.tex.id(), shown, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            // линия в файле — LINE × масштаб экрана пикселей; на экране она тоньше во столько же раз, во сколько уменьшена картинка
+            // a line in the file is LINE × screen scale pixels; on screen it is thinner by the same factor the image is downscaled
             let z = ctx.pixels_per_point() * shown.width() / size.x;
             let on_screen = |m: &Mark| Mark { tool: m.tool, a: to_screen(m.a, shown, size), b: to_screen(m.b, shown, size) };
             for m in &s.marks {
@@ -635,7 +635,7 @@ impl Viewer {
                     s.marks.push(m);
                 }
             }
-            // кнопку отпустили — протяжка кончилась, даже если указатель ушёл за окно
+            // the button was released, so the drag is over, even if the pointer left the window
             if resp.drag_stopped() || !ctx.input(|i| i.pointer.primary_down()) {
                 s.drag = None;
             }
@@ -643,7 +643,7 @@ impl Viewer {
         act
     }
 
-    /// Сетка эскизов или список; возвращает, что человек сделал.
+    /// Thumbnail grid or list; returns what the person did.
     fn browse(&mut self, ui: &mut egui::Ui) -> Option<Act> {
         if self.entries.is_empty() {
             ui.centered_and_justified(|ui| ui.label("Снимков пока нет"));
@@ -712,7 +712,7 @@ impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
-        // Вернулись в окно — в папке могли появиться новые снимки.
+        // Back in the window: new screenshots may have appeared in the folder.
         let focused = ctx.input(|i| i.focused);
         if focused && !self.focused {
             self.rescan();
@@ -796,9 +796,9 @@ impl eframe::App for Viewer {
 }
 
 impl Viewer {
-    /// Самопроверка без человека: даём эскизам загрузиться, снимаем окно и закрываемся.
-    /// `SHOT_TEST_OPEN` — открыть первую картинку, поставить пометки и выполнить «Готово»
-    /// (файл уходит в `SHOT_TEST_OUT`).
+    /// Unattended self-test: let the thumbnails load, capture the window and close.
+    /// `SHOT_TEST_OPEN` means open the first image, place marks and run "Done"
+    /// (the file goes to `SHOT_TEST_OUT`).
     fn self_test(&mut self, ctx: &egui::Context) {
         let Some(path) = self.test.clone() else { return };
         ctx.request_repaint();
@@ -819,7 +819,7 @@ impl Viewer {
                 self.open = Some(s);
             }
         }
-        // просим на каждом кадре, пока не придёт: запрос теряется, если кадр не нарисовался
+        // we ask on every frame until it arrives: the request is lost if the frame was not drawn
         if elapsed > Duration::from_secs(3) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
@@ -855,7 +855,7 @@ mod tests {
         assert_eq!(step(Some(0), 10, 4, Key::ArrowRight), Some(1));
         assert_eq!(step(Some(0), 10, 4, Key::ArrowLeft), Some(0));
         assert_eq!(step(Some(1), 10, 4, Key::ArrowDown), Some(5));
-        assert_eq!(step(Some(7), 10, 4, Key::ArrowDown), Some(9)); // неполный последний ряд
+        assert_eq!(step(Some(7), 10, 4, Key::ArrowDown), Some(9)); // incomplete last row
         assert_eq!(step(Some(9), 10, 4, Key::ArrowDown), Some(9));
         assert_eq!(step(Some(2), 10, 4, Key::ArrowUp), Some(2));
         assert_eq!(step(Some(3), 10, 1, Key::ArrowDown), Some(4));
@@ -878,9 +878,9 @@ mod tests {
     #[test]
     fn place_fits_large_and_keeps_small_at_native_size() {
         let area = Rect::from_min_size(pos2(0.0, 40.0), vec2(800.0, 500.0));
-        // 2880×1800 при ppp=2: вписана по ширине → 800×500
+        // 2880×1800 at ppp=2: fitted by width → 800×500
         assert_eq!(place(vec2(2880.0, 1800.0), area, 2.0), Rect::from_min_size(pos2(0.0, 40.0), vec2(800.0, 500.0)));
-        // 200×100 при ppp=2: 100×50 точек по центру
+        // 200×100 at ppp=2: 100×50 points, centered
         assert_eq!(place(vec2(200.0, 100.0), area, 2.0), Rect::from_center_size(area.center(), vec2(100.0, 50.0)));
     }
 
@@ -928,7 +928,7 @@ mod tests {
 
     #[test]
     fn marks_land_on_source_pixels_when_shown_downscaled() {
-        // картинка 20000×100 показана в 1000×5 точек: клик в середину окна → пиксель 10000
+        // a 20000×100 image is shown in 1000×5 points: a click in the middle of the window → pixel 10000
         let shown = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 5.0));
         assert_eq!(to_img(pos2(500.0, 2.5), shown, vec2(20000.0, 100.0)), pos2(10000.0, 50.0));
     }
@@ -940,7 +940,7 @@ mod tests {
         assert_eq!(copy_request(&[], Modifiers::NONE), None);
         assert_eq!(copy_request(&[Event::Copy], Modifiers::COMMAND), Some(false));
         assert_eq!(copy_request(&[Event::Copy], Modifiers::COMMAND | Modifiers::SHIFT), Some(true));
-        // клавиши отпущены до конца кадра: Shift виден только в событии самой клавиши
+        // the keys are released before the end of the frame: Shift is visible only in the event of the key itself
         assert_eq!(copy_request(&[Event::Copy, key(Modifiers::COMMAND | Modifiers::SHIFT)], Modifiers::NONE), Some(true));
         assert_eq!(copy_request(&[Event::Copy, key(Modifiers::COMMAND)], Modifiers::NONE), Some(false));
     }
@@ -961,7 +961,7 @@ mod tests {
         assert_eq!(v.sel, Some(idx(&v, "good.png")));
         let st = v.status.as_ref().unwrap();
         assert!(st.text.starts_with("Не открылось"));
-        // ошибку держим дольше, чем «Скопировано»
+        // an error is kept longer than "Copied"
         assert!(st.until > Instant::now() + Duration::from_secs(3));
         v.say("Скопировано");
         assert!(v.status.as_ref().unwrap().until < Instant::now() + Duration::from_secs(3));
@@ -972,7 +972,7 @@ mod tests {
         assert!(copy_path(Path::new("/нет/такого.png")).is_err());
     }
 
-    // explorer на любой сбой молча открывал «Документы» и ошибки не возвращал
+    // on any failure explorer silently opened "Documents" and returned no error
     #[cfg(windows)]
     #[test]
     fn open_in_system_reports_missing_file() {
@@ -999,10 +999,10 @@ mod tests {
         v.act(Act::Open(0), &ctx);
         v.tool = Tool::Fill;
         v.act(Act::Step(true), &ctx);
-        assert!(v.tool == Tool::Fill); // инструмент при листании не сбрасывается
+        assert!(v.tool == Tool::Fill); // the tool is not reset when paging
         assert!(v.open.as_ref().is_some_and(|s| s.path.ends_with("c.png")));
         assert_eq!(v.sel, Some(2));
-        // дальше картинок нет — остаёмся на месте
+        // no more images further on, so we stay in place
         v.act(Act::Step(true), &ctx);
         assert!(v.open.as_ref().is_some_and(|s| s.path.ends_with("c.png")));
         v.act(Act::Step(false), &ctx);
@@ -1013,7 +1013,7 @@ mod tests {
     fn pressed_once_ignores_key_repeat() {
         let key = |pressed, repeat| egui::Event::Key { key: Key::Escape, physical_key: None, pressed, repeat, modifiers: egui::Modifiers::NONE };
         assert!(pressed_once(&[key(true, false)], Key::Escape));
-        assert!(!pressed_once(&[key(true, true)], Key::Escape)); // клавишу держат
+        assert!(!pressed_once(&[key(true, true)], Key::Escape)); // the key is being held
         assert!(!pressed_once(&[key(false, false)], Key::Escape));
         assert!(!pressed_once(&[key(true, false)], Key::Enter));
     }
@@ -1035,7 +1035,7 @@ mod tests {
         let mut v = Viewer::at(&ctx, Box::new(move || now2.borrow().clone()), Some(String::new()));
         v.act(Act::Open(0), &ctx);
         assert_eq!(v.save_dir(), a);
-        // папку сменили в меню трея, окно перечитало её
+        // the folder was changed in the tray menu, and the window re-read it
         *now.borrow_mut() = b.clone();
         v.rescan();
         assert_eq!(v.save_dir(), b);

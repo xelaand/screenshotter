@@ -1,8 +1,8 @@
 #!/bin/bash
-# Собирает dist/Screenshotter.app.
-#   --universal  для Apple Silicon и Intel сразу
-#                (нужны обе цели: rustup target add aarch64-apple-darwin x86_64-apple-darwin)
-#   --dmg        ещё и dist/Screenshotter.dmg — образ диска для раздачи
+# Builds dist/Screenshotter.app.
+#   --universal  for Apple Silicon and Intel at once
+#                (both targets are needed: rustup target add aarch64-apple-darwin x86_64-apple-darwin)
+#   --dmg        also dist/Screenshotter.dmg, a disk image for distribution
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -11,7 +11,7 @@ for arg in "$@"; do
     case "$arg" in
         --universal) universal=1 ;;
         --dmg) dmg=1 ;;
-        *) echo "неизвестный флаг: $arg" >&2; exit 2 ;;
+        *) echo "unknown flag: $arg" >&2; exit 2 ;;
     esac
 done
 
@@ -32,7 +32,7 @@ else
     cp target/release/screenshotter "$tmp/screenshotter"
 fi
 
-# Значок: самый крупный кадр из icon.ico (256 точек), размеры больше получаются увеличением.
+# Icon: the largest frame from icon.ico (256 px), bigger sizes are made by upscaling.
 sips -s format png assets/icon.ico --out "$tmp/icon.png" >/dev/null
 set_dir="$tmp/icon.iconset"
 mkdir "$set_dir"
@@ -47,12 +47,12 @@ cp "$tmp/screenshotter" "$app/Contents/MacOS/screenshotter"
 iconutil -c icns "$set_dir" -o "$app/Contents/Resources/icon.icns"
 sed "s/__VERSION__/$version/g" assets/Info.plist > "$app/Contents/Info.plist"
 
-# Подпись без сертификата: годится для своего Мака, на чужом Gatekeeper спросит подтверждение.
+# Signing without a certificate: fine for your own Mac, on someone else's Gatekeeper will ask for confirmation.
 codesign --force -s - "$app"
-echo "готово: $app ($version)"
+echo "done: $app ($version)"
 
 if [ -n "$dmg" ]; then
-    # В образе — программа и ярлык «Программы»: открыл, перетащил, готово.
+    # The image holds the app and an "Applications" shortcut: open, drag, done.
     stage="$tmp/dmg"
     mkdir "$stage"
     cp -R "$app" "$stage/"
@@ -60,5 +60,5 @@ if [ -n "$dmg" ]; then
     rm -f dist/Screenshotter.dmg
     hdiutil create -quiet -volname Screenshotter -srcfolder "$stage" -format UDZO dist/Screenshotter.dmg
     codesign --force -s - dist/Screenshotter.dmg
-    echo "готово: dist/Screenshotter.dmg"
+    echo "done: dist/Screenshotter.dmg"
 fi

@@ -1,6 +1,6 @@
-//! Запись видео (macOS 15 и новее): система сама снимает окно или экран,
-//! кодирует H.264/AAC и пишет MP4 (ScreenCaptureKit, SCRecordingOutput).
-//! Звук системы и микрофон она сводит в одну дорожку.
+//! Video recording (macOS 15 and newer): the system itself captures the window or the screen,
+//! encodes H.264/AAC and writes MP4 (ScreenCaptureKit, SCRecordingOutput).
+//! It mixes the system audio and the microphone into one track.
 
 use std::{
     error::Error,
@@ -26,24 +26,24 @@ use objc2_screen_capture_kit::{
 use crate::{config, overlay::Target};
 
 const FPS: i32 = 30;
-const WAIT: Duration = Duration::from_secs(15); // сколько ждём ответа системы
-const START_WAIT: Duration = Duration::from_secs(120); // запуск может ждать ответа на запрос микрофона
-const FINALIZE_WAIT: Duration = Duration::from_secs(10); // сколько даём системе дописать файл
+const WAIT: Duration = Duration::from_secs(15); // how long we wait for the system to reply
+const START_WAIT: Duration = Duration::from_secs(120); // the start may wait for the answer to the microphone prompt
+const FINALIZE_WAIT: Duration = Duration::from_secs(10); // how long we give the system to finish writing the file
 
-/// Размер кадра в пикселях: H.264 требует чётных сторон.
+/// Frame size in pixels: H.264 requires even sides.
 fn frame_px(w: f64, h: f64, scale: f64) -> (usize, usize) {
     let px = |v: f64| (((v * scale) as usize) & !1).max(16);
     (px(w), px(h))
 }
 
 enum Ev {
-    Stop,           // трей закрыл stdin
-    Failed(String), // запись или поток оборвались
-    Finished,       // система дописала файл
+    Stop,           // the tray closed stdin
+    Failed(String), // the recording or the stream broke off
+    Finished,       // the system finished writing the file
 }
 
 define_class!(
-    // Система сообщает сюда, что запись сорвалась или файл дописан.
+    // The system reports here that the recording failed or the file is finished.
     #[unsafe(super(NSObject))]
     #[name = "ScreenshotterRecordingDelegate"]
     #[ivars = Mutex<mpsc::Sender<Ev>>]
@@ -64,7 +64,7 @@ define_class!(
     }
 
     unsafe impl SCStreamDelegate for Delegate {
-        // окно закрыли, запись остановили из системного индикатора и т. п.
+        // the window was closed, the recording was stopped from the system indicator, etc.
         #[unsafe(method(stream:didStopWithError:))]
         fn stopped(&self, _: &SCStream, e: &NSError) {
             self.send(Ev::Failed(e.localizedDescription().to_string()));
@@ -83,8 +83,8 @@ impl Delegate {
     }
 }
 
-/// Дописан ли MP4: в конце записи система кладёт в файл оглавление (`moov`),
-/// без него файл не откроется. Идём по блокам верхнего уровня.
+/// Whether the MP4 is complete: at the end of the recording the system puts an index (`moov`) into the file,
+/// without it the file will not open. We walk the top-level boxes.
 fn has_moov(mut f: impl Read + Seek) -> bool {
     let Ok(len) = f.seek(SeekFrom::End(0)) else { return false };
     let mut pos = 0u64;
@@ -94,7 +94,7 @@ fn has_moov(mut f: impl Read + Seek) -> bool {
             return false;
         }
         let size = match u32::from_be_bytes(head[..4].try_into().unwrap()) {
-            0 => len - pos, // блок до конца файла
+            0 => len - pos, // the box runs to the end of the file
             1 => {
                 if f.read_exact(&mut head[8..]).is_err() {
                     return false;
@@ -104,7 +104,7 @@ fn has_moov(mut f: impl Read + Seek) -> bool {
             n => n as u64,
         };
         if size < 8 || pos + size > len {
-            return false; // блок оборван
+            return false; // the box is truncated
         }
         if &head[4..8] == b"moov" {
             return true;
@@ -114,7 +114,7 @@ fn has_moov(mut f: impl Read + Seek) -> bool {
     false
 }
 
-/// Итог записи. Целый файл важнее сообщения о сбое: что успело записаться, то человеку и отдаём.
+/// Outcome of the recording. A complete file matters more than a failure message: whatever got recorded is what we give the user.
 fn outcome(finalized: bool, failure: Option<String>) -> Result<(), String> {
     if finalized {
         Ok(())
@@ -123,7 +123,7 @@ fn outcome(finalized: bool, failure: Option<String>) -> Result<(), String> {
     }
 }
 
-/// Объект системы, который отдали нам из её потока.
+/// A system object handed to us from the system's thread.
 struct FromSystem<T>(Retained<T>);
 unsafe impl<T> Send for FromSystem<T> {}
 
@@ -131,7 +131,7 @@ fn err_text(e: *mut NSError) -> Option<String> {
     unsafe { e.as_ref() }.map(|e| e.localizedDescription().to_string())
 }
 
-/// Всё, что сейчас можно записать: экраны и окна.
+/// Everything that can be recorded right now: screens and windows.
 fn content() -> Result<Retained<SCShareableContent>, Box<dyn Error>> {
     let (tx, rx) = mpsc::channel();
     let done = RcBlock::new(move |c: *mut SCShareableContent, e: *mut NSError| {
@@ -177,7 +177,7 @@ fn filter(target: Target) -> Result<Retained<SCContentFilter>, Box<dyn Error>> {
     }
 }
 
-/// Ждёт, пока система подтвердит запуск или остановку.
+/// Waits until the system confirms the start or the stop.
 fn confirmed(
     what: &str,
     wait: Duration,
@@ -195,8 +195,8 @@ fn confirmed(
     }
 }
 
-/// Пишет видео, пока не закроется stdin (так трей командует «стоп») или запись не оборвётся сама.
-/// Возвращает путь к файлу.
+/// Records video until stdin is closed (that is how the tray says "stop") or the recording breaks off by itself.
+/// Returns the file path.
 pub fn run(target: Target, mic: bool, sys: bool) -> Result<PathBuf, Box<dyn Error>> {
     if !crate::mac::video_supported() {
         return Err("запись видео работает с macOS 15".into());
@@ -208,14 +208,14 @@ pub fn run(target: Target, mic: bool, sys: bool) -> Result<PathBuf, Box<dyn Erro
         chrono::Local::now().format("%Y-%m-%d_%H-%M-%S")
     ));
 
-    // Без этого обращение к окну падает, если программа ещё не показывала своих окон:
-    // соединение с оконной системой заводится вместе с NSApplication.
+    // Without this, accessing the window fails if the app has not shown any windows of its own yet:
+    // the connection to the window system is set up together with NSApplication.
     let _: *mut objc2::runtime::AnyObject =
         unsafe { msg_send![objc2::class!(NSApplication), sharedApplication] };
 
     let (tx, events) = mpsc::channel();
-    // Система делегата не удерживает: он обязан жить дольше stream и output,
-    // поэтому объявлен раньше них (локальные переменные уничтожаются в обратном порядке).
+    // The system does not retain the delegate: it must outlive stream and output,
+    // so it is declared before them (local variables are dropped in reverse order).
     let delegate = Delegate::new(tx.clone());
     let (stream, output) = unsafe {
         let filter = filter(target)?;
@@ -243,7 +243,7 @@ pub fn run(target: Target, mic: bool, sys: bool) -> Result<PathBuf, Box<dyn Erro
 
         let out = SCRecordingOutputConfiguration::new();
         out.setOutputURL(&NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy())));
-        // типы задаём строками, чтобы не тянуть ради двух констант библиотеку AVFoundation
+        // the types are given as strings so as not to pull in the AVFoundation library for two constants
         let _: () = msg_send![&out, setOutputFileType: &*NSString::from_str("public.mpeg-4")];
         let _: () = msg_send![&out, setVideoCodecType: &*NSString::from_str("avc1")];
         let output = SCRecordingOutput::initWithConfiguration_delegate(
@@ -260,7 +260,7 @@ pub fn run(target: Target, mic: bool, sys: bool) -> Result<PathBuf, Box<dyn Erro
         stream.startCaptureWithCompletionHandler(Some(done))
     })?;
 
-    // «Стоп» ждём в отдельном потоке, чтобы сбой записи не остался незамеченным до нажатия.
+    // We wait for "stop" in a separate thread so that a recording failure does not go unnoticed until the click.
     std::thread::spawn(move || {
         if std::env::var("SHOT_TEST").is_ok() {
             std::thread::sleep(Duration::from_secs(5));
@@ -278,13 +278,13 @@ pub fn run(target: Target, mic: bool, sys: bool) -> Result<PathBuf, Box<dyn Erro
         Ok(Ev::Stop) | Err(_) => {}
     }
     if failure.is_none() && !finished {
-        // снятие вывода — явная команда системе дописать файл
+        // removing the output is an explicit command to the system to finish writing the file
         let _ = unsafe { stream.removeRecordingOutput_error(&output) };
         let _ = confirmed("запись не остановилась", WAIT, |done| unsafe {
             stream.stopCaptureWithCompletionHandler(Some(done))
         });
     }
-    // «Файл дописан» система присылает не всегда, поэтому судим по самому файлу.
+    // The system does not always send "file finished", so we judge by the file itself.
     let deadline = Instant::now() + FINALIZE_WAIT;
     let finalized = loop {
         if std::fs::File::open(&path).is_ok_and(has_moov) {
@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn frame_size_is_in_pixels_and_even() {
         assert_eq!(frame_px(1710.0, 1107.0, 2.0), (3420, 2214));
-        assert_eq!(frame_px(865.5, 443.0, 1.0), (864, 442)); // H.264 требует чётных размеров
+        assert_eq!(frame_px(865.5, 443.0, 1.0), (864, 442)); // H.264 requires even dimensions
     }
 
     fn atom(kind: &[u8; 4], body: usize) -> Vec<u8> {
@@ -328,7 +328,7 @@ mod tests {
     fn file_cut_off_before_the_index_is_not_finalized() {
         let mut file = [atom(b"ftyp", 16), atom(b"mdat", 100)].concat();
         assert!(!has_moov(std::io::Cursor::new(file.clone())));
-        file.truncate(60); // обрыв посреди данных
+        file.truncate(60); // cut off in the middle of the data
         assert!(!has_moov(std::io::Cursor::new(file)));
         assert!(!has_moov(std::io::Cursor::new(Vec::new())));
     }

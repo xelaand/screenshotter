@@ -1,6 +1,6 @@
 use std::{fs, path::PathBuf};
 
-// Настройки — текстовый файл из строк `ключ=значение`.
+// Settings are a text file of `key=value` lines.
 fn file() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_default()
@@ -30,7 +30,7 @@ fn set(key: &str, val: &str) {
     let _ = fs::write(f, lines.join("\n"));
 }
 
-/// Папка для снимков и видео: из настроек, иначе «Изображения/Screenshots».
+/// Folder for screenshots and videos: from the settings, otherwise "Pictures/Screenshots".
 pub fn folder() -> PathBuf {
     get("folder").map(PathBuf::from).unwrap_or_else(|| {
         dirs::picture_dir()
@@ -44,7 +44,7 @@ pub fn set_folder(p: &std::path::Path) {
     set("folder", &p.to_string_lossy());
 }
 
-/// Флажок (микрофон `mic`, звук системы `sys`); по умолчанию включён.
+/// A flag (microphone `mic`, system sound `sys`); on by default.
 pub fn flag(key: &str) -> bool {
     get(key).as_deref() != Some("0")
 }
@@ -53,7 +53,7 @@ pub fn set_flag(key: &str, on: bool) {
     set(key, if on { "1" } else { "0" });
 }
 
-/// Вид просмотрщика: эскизы (по умолчанию) или список.
+/// Viewer mode: thumbnails (default) or list.
 pub fn view_grid() -> bool {
     get("view").as_deref() != Some("list")
 }

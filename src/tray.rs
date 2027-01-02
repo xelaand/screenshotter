@@ -17,7 +17,7 @@ use winit::{
 
 use crate::{config, update};
 
-/// Подпись пункта меню с сочетанием Ctrl+Alt+клавиша, как его пишут в этой системе.
+/// A menu item label with the Ctrl+Alt+key shortcut, written the way this system writes it.
 fn label(text: &str, key: char) -> String {
     if cfg!(target_os = "macos") {
         format!("{text}  ⌃⌥{key}")
@@ -35,7 +35,7 @@ fn tooltip(recording: bool) -> String {
     }
 }
 
-/// Есть ли запись видео: на Windows всегда, на macOS с 15-й версии.
+/// Whether video recording is available: always on Windows, on macOS since version 15.
 fn has_video() -> bool {
     #[cfg(target_os = "macos")]
     return crate::mac::video_supported();
@@ -52,7 +52,7 @@ enum Ev {
     Video,
     View,
     VideoDone,
-    Update(String), // найдена новая версия
+    Update(String), // a new version was found
     UpdateFailed,
     Quit,
     Menu(String),
@@ -66,9 +66,9 @@ struct App {
     video_item: Option<MenuItem>,
     update_item: Option<MenuItem>,
     shot: Option<Child>,
-    viewer: Option<(Child, ChildStdin)>, // строка в stdin — просьба выйти вперёд
+    viewer: Option<(Child, ChildStdin)>, // a line on stdin is a request to come to the front
     video_running: bool,
-    video_stdin: Option<ChildStdin>, // закрыть — значит остановить запись
+    video_stdin: Option<ChildStdin>, // closing it means stopping the recording
 }
 
 fn spawn(mode: &str) -> std::io::Result<Command> {
@@ -81,13 +81,13 @@ impl App {
     fn shot(&mut self) {
         if let Some(c) = &mut self.shot {
             if matches!(c.try_wait(), Ok(None)) {
-                return; // предыдущий снимок ещё открыт
+                return; // the previous shot is still open
             }
         }
         self.shot = spawn("capture").and_then(|mut c| c.spawn()).ok();
     }
 
-    /// Открывает окно просмотра снимков; если оно уже открыто — просит его выйти вперёд.
+    /// Opens the viewer window; if it is already open — asks it to come to the front.
     fn view(&mut self) {
         use std::io::Write;
         if let Some((child, stdin)) = &mut self.viewer
@@ -96,14 +96,14 @@ impl App {
         {
             return;
         }
-        // окна нет или оно только что закрылось — открываем заново
+        // there is no window or it has just closed — open it again
         self.viewer = spawn("view")
             .and_then(|mut c| c.stdin(Stdio::piped()).spawn())
             .ok()
             .and_then(|mut c| c.stdin.take().map(|stdin| (c, stdin)));
     }
 
-    /// Первый вызов начинает запись, второй — останавливает.
+    /// The first call starts the recording, the second one stops it.
     fn video(&mut self) {
         if self.video_running {
             self.video_stdin = None;
@@ -124,7 +124,7 @@ impl App {
     fn set_recording(&mut self, on: bool) {
         self.video_running = on;
         if let Some(t) = &self.tray {
-            // на macOS обычный значок шаблонный, а красный при записи — нет
+            // on macOS the regular icon is a template one, while the red one during recording is not
             #[cfg(target_os = "macos")]
             let _ = if on { t.set_icon(Some(icon(on))) } else { t.set_icon_templated(Some(icon(on))) };
             #[cfg(not(target_os = "macos"))]
@@ -145,7 +145,7 @@ impl ApplicationHandler<Ev> for App {
         let menu = Menu::new();
         let _ = menu.append_items(&[
             &MenuItem::with_id("shot", label("Скриншот", 'S'), true, None),
-            // настройка хранится как «редактор включён», поэтому галочка — её отрицание
+            // the setting is stored as "editor enabled", so the checkmark is its negation
             &CheckMenuItem::with_id("editor", "Без пометок — сразу в буфер", true, !config::flag("editor"), None),
             &PredefinedMenuItem::separator(),
         ]);
@@ -164,7 +164,7 @@ impl ApplicationHandler<Ev> for App {
             &MenuItem::with_id("open", "Открыть папку", true, None),
             &MenuItem::with_id("folder", "Выбрать папку…", true, None),
             &PredefinedMenuItem::separator(),
-            // серая строка: только показывает версию
+            // a greyed-out line: it only shows the version
             &MenuItem::new(concat!("Версия ", env!("CARGO_PKG_VERSION")), false, None),
             &MenuItem::with_id("quit", "Выход", true, None),
         ]);
@@ -180,7 +180,7 @@ impl ApplicationHandler<Ev> for App {
 
         self.menu = Some(menu);
 
-        // Раз в сутки спрашиваем GitHub о новой версии (только у установленной копии).
+        // Once a day we ask GitHub about a new version (only for an installed copy).
         if update::installed() {
             let proxy = self.proxy.clone();
             std::thread::spawn(move || {
@@ -194,7 +194,7 @@ impl ApplicationHandler<Ev> for App {
             });
         }
 
-        // Если сочетание занято другой программой — остаются клик по значку и меню.
+        // If the shortcut is taken by another program — clicking the icon and the menu still remain.
         if let Ok(m) = GlobalHotKeyManager::new() {
             let mods = Some(Modifiers::CONTROL | Modifiers::ALT);
             let (shot, video) = (HotKey::new(mods, Code::KeyS), HotKey::new(mods, Code::KeyR));
@@ -221,7 +221,7 @@ impl ApplicationHandler<Ev> for App {
     }
 
     fn user_event(&mut self, el: &ActiveEventLoop, ev: Ev) {
-        // даём меню трея исчезнуть с экрана, прежде чем что-то снимать
+        // let the tray menu disappear from the screen before capturing anything
         let menu_gone = || std::thread::sleep(std::time::Duration::from_millis(250));
         match ev {
             Ev::Shot => self.shot(),
@@ -250,7 +250,7 @@ impl ApplicationHandler<Ev> for App {
             }
             Ev::Quit => el.exit(),
             Ev::Menu(id) => match id.as_str() {
-                // ставим только по клику: скачиваем установщик и уступаем ему место
+                // install only on click: download the installer and make way for it
                 "update" => {
                     if let Some(i) = &self.update_item {
                         i.set_text("Обновление скачивается…");
@@ -279,7 +279,7 @@ impl ApplicationHandler<Ev> for App {
                     self.video();
                 }
                 "view" => self.view(),
-                // галочку меню переключает само; запоминаем новое значение
+                // the menu toggles the checkmark itself; we remember the new value
                 "mic" | "sys" | "editor" => config::set_flag(&id, !config::flag(&id)),
                 "open" => {
                     let dir = config::folder();
@@ -295,7 +295,7 @@ impl ApplicationHandler<Ev> for App {
                     }
                 }
                 "quit" => {
-                    self.video_stdin = None; // запись, если идёт, завершится сама
+                    self.video_stdin = None; // the recording, if running, will finish by itself
                     el.exit();
                 }
                 _ => {}
@@ -311,7 +311,7 @@ pub fn run() {
     let mut builder = EventLoop::<Ev>::with_user_event();
     #[cfg(target_os = "macos")]
     {
-        // живём только в строке меню: без значка в Dock и своего меню сверху
+        // we live only in the menu bar: no Dock icon and no menu of our own at the top
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
         builder
             .with_activation_policy(ActivationPolicy::Accessory)
@@ -351,17 +351,17 @@ pub fn run() {
     let _ = el.run_app(&mut app);
 }
 
-/// В строке меню macOS значок шаблонный: система сама красит его под светлую и тёмную тему.
+/// In the macOS menu bar the icon is a template one: the system itself colors it for the light and dark theme.
 const TEMPLATE: bool = cfg!(target_os = "macos");
 
-/// Сторона значка в пикселях. В строке меню macOS рисуем его в 18 точек — на ретине
-/// это 36 пикселей, пиксель в пиксель. Без указания масштаба система считает
-/// пиксель картинки точкой и растягивает её до высоты строки меню.
+/// The icon side in pixels. In the macOS menu bar we draw it at 18 points — on Retina
+/// that is 36 pixels, pixel for pixel. Without a scale given, the system treats
+/// an image pixel as a point and stretches the image to the menu bar height.
 const ICON: u32 = if cfg!(target_os = "macos") { 36 } else { 32 };
 
-/// Значок рисуем кодом, чтобы не таскать файл: красный круг в белом кольце,
-/// во время записи — сплошной красный. Шаблонный — тот же рисунок чёрным.
-/// Края сглажены: прозрачность пикселя — доля, на которую его накрывает фигура.
+/// We draw the icon in code so as not to carry a file around: a red circle in a white ring,
+/// during recording — solid red. The template one — the same drawing in black.
+/// The edges are smoothed: a pixel's opacity is the share of it covered by the shape.
 fn icon_px(recording: bool, template: bool) -> Vec<u8> {
     const RED: [u8; 3] = [230, 30, 30];
     let (dot, ring) = if template {
@@ -372,8 +372,8 @@ fn icon_px(recording: bool, template: bool) -> Vec<u8> {
         (RED, [255, 255, 255])
     };
     let n = ICON as f32;
-    let u = n / 32.0; // радиусы заданы для значка 32×32
-    let inside = |d: f32, r: f32| (r * u - d + 0.5).clamp(0.0, 1.0); // покрытие кругом радиуса r
+    let u = n / 32.0; // the radii are given for a 32×32 icon
+    let inside = |d: f32, r: f32| (r * u - d + 0.5).clamp(0.0, 1.0); // coverage by a circle of radius r
     let mut px = Vec::with_capacity((ICON * ICON * 4) as usize);
     for y in 0..ICON {
         for x in 0..ICON {

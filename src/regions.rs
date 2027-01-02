@@ -1,23 +1,23 @@
-//! Ищет прямоугольные области прямо по снимку экрана: панели, карточки,
-//! картинки, окна внутри RDP-сессии — всё, у чего есть видимые прямые границы.
-//! Система про такие области ничего не знает, поэтому смотрим только на пиксели.
+//! Finds rectangular regions right in the screen shot: panels, cards,
+//! images, windows inside an RDP session — anything that has visible straight edges.
+//! The system knows nothing about such regions, so we look only at the pixels.
 //!
-//! Граница — место, где соседние пиксели заметно различаются. Для каждой строки и
-//! каждого столбца храним нарастающий счёт таких мест, и долю границы на любом
-//! отрезке получаем за одно вычитание.
+//! An edge is a place where neighboring pixels differ noticeably. For every row and
+//! every column we keep a running count of such places, and get the edge share on any
+//! segment with a single subtraction.
 
-const DIFF: i32 = 10; // насколько должны различаться соседние пиксели (сумма по R, G, B)
-const LOCAL: f32 = 0.9; // доля границы возле курсора, чтобы линия стала кандидатом
-const SIDE: f32 = 0.8; // доля границы вдоль всей стороны прямоугольника
-const GROW: usize = 108; // следующая область в цепочке крупнее предыдущей хотя бы на 8 %
-const MAX_CHAIN: usize = 6; // дальше идут окно и экран
-const MAX_LINES: usize = 8; // сколько линий берём в каждую сторону от курсора
+const DIFF: i32 = 10; // how much neighboring pixels must differ (sum over R, G, B)
+const LOCAL: f32 = 0.9; // edge share near the cursor for a line to become a candidate
+const SIDE: f32 = 0.8; // edge share along the whole side of the rectangle
+const GROW: usize = 108; // the next region in the chain is at least 8 % larger than the previous one
+const MAX_CHAIN: usize = 6; // after that come the window and the screen
+const MAX_LINES: usize = 8; // how many lines we take in each direction from the cursor
 
 pub struct Regions {
     w: usize,
     h: usize,
-    hs: Vec<u16>, // по строкам: сколько границ «сверху от пикселя» левее x
-    vs: Vec<u16>, // по столбцам: сколько границ «слева от пикселя» выше y
+    hs: Vec<u16>, // per row: how many "above the pixel" edges there are to the left of x
+    vs: Vec<u16>, // per column: how many "left of the pixel" edges there are above y
 }
 
 impl Regions {
@@ -44,7 +44,7 @@ impl Regions {
         Self { w, h, hs, vs }
     }
 
-    /// Доля границы в строке y на отрезке [x0, x1). Края снимка — сплошная граница.
+    /// Edge share in row y on the segment [x0, x1). The shot's borders are a solid edge.
     fn hcov(&self, y: usize, x0: usize, x1: usize) -> f32 {
         if y == 0 || y >= self.h {
             return 1.0;
@@ -67,15 +67,15 @@ impl Regions {
         (self.vs[col + y1] - self.vs[col + y0]) as f32 / (y1 - y0) as f32
     }
 
-    /// Сторона прямоугольника: граница идёт почти по всей длине и доходит до обоих
-    /// концов (иначе это чужая линия, которая просто длиннее или короче стороны).
+    /// A side of a rectangle: the edge runs along almost the whole length and reaches both
+    /// ends (otherwise it is an unrelated line that is just longer or shorter than the side).
     fn side(&self, cov: impl Fn(usize, usize, usize) -> f32, pos: usize, a: usize, b: usize, reach: usize) -> bool {
         let end = reach.min((b - a) / 3).max(1);
         cov(pos, a, b) >= SIDE && cov(pos, a, a + end) >= 0.5 && cov(pos, b - end, b) >= 0.5
     }
 
-    /// Линии-кандидаты в одну сторону от курсора. `cov(pos, a, b)` — доля границы
-    /// на линии pos между a и b; `at` — координата курсора вдоль линии, `len` — её длина.
+    /// Candidate lines in one direction from the cursor. `cov(pos, a, b)` — the edge share
+    /// on line pos between a and b; `at` — the cursor coordinate along the line, `len` — its length.
     fn lines(
         &self,
         positions: impl Iterator<Item = usize>,
@@ -90,9 +90,9 @@ impl Regions {
         let mut out = Vec::new();
         let mut prev_hit = false;
         for pos in positions {
-            // курсор может стоять у самого угла области, поэтому смотрим и влево, и вправо
+            // the cursor may sit right at a corner of the region, so we look both left and right
             let hit = cov(pos, lo, at) >= LOCAL || cov(pos, at, hi) >= LOCAL || cov(pos, mid.0, mid.1) >= LOCAL;
-            // рамка в пару пикселей даёт несколько линий подряд — берём ближнюю к курсору
+            // a frame a couple of pixels thick gives several lines in a row — take the one nearest the cursor
             if hit && !prev_hit {
                 out.push(pos);
                 if out.len() >= MAX_LINES {
@@ -107,8 +107,8 @@ impl Regions {
         out
     }
 
-    /// Области вокруг точки (в пикселях снимка), от мелкой к крупной: [x0, y0, x1, y1].
-    /// `scale` — пикселей на экранную точку.
+    /// Regions around a point (in shot pixels), from small to large: [x0, y0, x1, y1].
+    /// `scale` — pixels per screen point.
     pub fn around(&self, x: f32, y: f32, scale: f32) -> Vec<[usize; 4]> {
         let (x, y) = ((x.max(0.0) as usize).min(self.w - 1), (y.max(0.0) as usize).min(self.h - 1));
         let reach = (24.0 * scale) as usize;
@@ -144,8 +144,8 @@ impl Regions {
             }
         }
         found.sort_by_key(|r| (r[2] - r[0]) * (r[3] - r[1]));
-        // Из всех сочетаний линий оставляем цепочку вложенных: каждая следующая область
-        // содержит предыдущую и заметно крупнее её — по ней ходит колёсико.
+        // Of all line combinations we keep a chain of nested ones: each next region
+        // contains the previous one and is noticeably larger — the wheel walks along it.
         let area = |r: &[usize; 4]| (r[2] - r[0]) * (r[3] - r[1]);
         let mut out: Vec<[usize; 4]> = Vec::new();
         for r in found {
@@ -192,15 +192,15 @@ mod tests {
     #[test]
     fn two_pixel_frame_gives_one_region() {
         let mut img = image::RgbaImage::from_pixel(400, 300, image::Rgba([255, 255, 255, 255]));
-        fill(&mut img, [60, 50, 340, 250], 120); // рамка
-        fill(&mut img, [62, 52, 338, 248], 240); // содержимое
+        fill(&mut img, [60, 50, 340, 250], 120); // frame
+        fill(&mut img, [62, 52, 338, 248], 240); // content
         assert_eq!(Regions::new(&img).around(200.0, 150.0, 1.0), vec![[62, 52, 338, 248]]);
     }
 
     #[test]
     fn region_may_touch_the_edge_of_the_shot() {
         let mut img = image::RgbaImage::from_pixel(400, 300, image::Rgba([255, 255, 255, 255]));
-        fill(&mut img, [0, 100, 120, 300], 200); // панель в левом нижнем углу
+        fill(&mut img, [0, 100, 120, 300], 200); // a panel in the bottom-left corner
         assert_eq!(Regions::new(&img).around(50.0, 200.0, 1.0), vec![[0, 100, 120, 300]]);
     }
 

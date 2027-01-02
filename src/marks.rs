@@ -1,9 +1,9 @@
-// Пометки на снимке: стрелка, рамка, закраска. Общие для редактора снимка и просмотрщика.
+// Marks on a screenshot: arrow, frame, fill. Shared by the screenshot editor and the viewer.
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, StrokeKind, vec2};
 
 pub const RED: Color32 = Color32::from_rgb(230, 30, 30);
-pub const LINE: f32 = 3.0; // толщина линий в экранных точках
+pub const LINE: f32 = 3.0; // line thickness in screen points
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tool {
@@ -12,7 +12,7 @@ pub enum Tool {
     Fill,
 }
 
-/// Кнопки выбора инструмента; выбранная подсвечена.
+/// Tool selection buttons; the selected one is highlighted.
 pub fn tool_buttons(ui: &mut egui::Ui, tool: &mut Tool) {
     for (t, label) in [(Tool::Arrow, "↗ Стрелка"), (Tool::Frame, "⬜ Рамка"), (Tool::Fill, "⬛ Закрасить")] {
         if ui.add(egui::Button::new(label).selected(*tool == t)).clicked() {
@@ -21,7 +21,7 @@ pub fn tool_buttons(ui: &mut egui::Ui, tool: &mut Tool) {
     }
 }
 
-/// Одна пометка; в чьих координатах — решает тот, кто её хранит.
+/// A single mark; whose coordinates it is in is decided by whoever stores it.
 #[derive(Clone, Copy)]
 pub struct Mark {
     pub tool: Tool,
@@ -29,7 +29,7 @@ pub struct Mark {
     pub b: Pos2,
 }
 
-/// Геометрия стрелки: конец древка и треугольник наконечника. `s` — масштаб.
+/// Arrow geometry: the end of the shaft and the arrowhead triangle. `s` is the scale.
 fn arrow(a: Pos2, b: Pos2, s: f32) -> Option<(Pos2, [Pos2; 3])> {
     let v = b - a;
     let len = v.length();
@@ -43,7 +43,7 @@ fn arrow(a: Pos2, b: Pos2, s: f32) -> Option<(Pos2, [Pos2; 3])> {
     Some((base, [b, base + n, base - n]))
 }
 
-/// Рисует пометку на экране; `s` — множитель толщины линии и наконечника.
+/// Draws a mark on the screen; `s` is the multiplier for line thickness and arrowhead size.
 pub fn paint(p: &egui::Painter, m: &Mark, s: f32) {
     let rect = Rect::from_two_pos(m.a, m.b);
     match m.tool {
@@ -62,8 +62,8 @@ pub fn paint(p: &egui::Painter, m: &Mark, s: f32) {
     }
 }
 
-/// Наносит пометки на картинку. `to_px` переводит координаты пометки в пиксели `img`,
-/// `s` — множитель толщины линии и наконечника в пикселях.
+/// Applies marks to an image. `to_px` converts mark coordinates to pixels of `img`,
+/// `s` is the multiplier for line thickness and arrowhead size in pixels.
 pub fn bake(img: &mut image::RgbaImage, marks: &[Mark], to_px: impl Fn(Pos2) -> Pos2, s: f32) {
     use tiny_skia as ts;
     let (w, h) = img.dimensions();
@@ -143,7 +143,7 @@ mod tests {
 
     #[test]
     fn bake_frame_line_width_follows_scale() {
-        // рамка 10..40: при s=2 линия 6 px (7..13), при s=1 — 3 px (8.5..11.5)
+        // frame 10..40: at s=2 the line is 6 px (7..13), at s=1 it is 3 px (8.5..11.5)
         let red = |s: f32, x: u32| {
             let mut img = RgbaImage::from_pixel(50, 50, Rgba(WHITE));
             let m = Mark { tool: Tool::Frame, a: pos2(10.0, 10.0), b: pos2(40.0, 40.0) };

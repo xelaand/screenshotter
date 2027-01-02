@@ -1,4 +1,4 @@
-//! Всё, что на macOS делается через системные библиотеки напрямую.
+//! Everything that on macOS is done through the system libraries directly.
 
 use std::ffi::c_void;
 
@@ -32,8 +32,8 @@ unsafe extern "C" {
     fn CFNumberGetValue(num: *const c_void, kind: isize, out: *mut c_void) -> bool;
 }
 
-/// Номера обычных окон программ. Система числит окнами ещё и строку меню, Dock
-/// (во весь экран) и значки в строке меню — у них слой не нулевой, их отсеиваем.
+/// Numbers of ordinary application windows. The system also counts the menu bar, the Dock
+/// (full screen) and the menu bar icons as windows; their layer is non-zero, so we filter them out.
 pub fn app_windows() -> std::collections::HashSet<u32> {
     const ON_SCREEN_ONLY: u32 = 1;
     const SINT64: isize = 4; // kCFNumberSInt64Type
@@ -58,8 +58,8 @@ pub fn app_windows() -> std::collections::HashSet<u32> {
     ids
 }
 
-/// Курсор в логических точках: начало в левом верхнем углу основного экрана,
-/// ось Y вниз — в тех же координатах xcap отдаёт экраны и окна.
+/// Cursor in logical points: the origin is the top-left corner of the main screen,
+/// the Y axis points down; xcap reports screens and windows in the same coordinates.
 pub fn cursor_pos() -> (i32, i32) {
     unsafe {
         let ev = CGEventCreate(std::ptr::null());
@@ -72,14 +72,14 @@ pub fn cursor_pos() -> (i32, i32) {
     }
 }
 
-/// Поднимает окно выделения выше строки меню и Dock и отдаёт ему клавиатуру.
-/// Системный полноэкранный режим не годится: он уводит окно в отдельный Space
-/// с анимацией и не закрывает полосу с вырезом камеры.
+/// Raises the selection window above the menu bar and the Dock and gives it the keyboard.
+/// The system full-screen mode does not fit: it moves the window to a separate Space
+/// with an animation and does not cover the strip with the camera notch.
 pub fn raise_overlay(w: &winit::window::Window) {
     use objc2::{msg_send, runtime::AnyObject};
 
     const SCREEN_SAVER_LEVEL: isize = 1000; // NSScreenSaverWindowLevel
-    // во всех Space | не ездит при их смене | можно поверх чужого полноэкранного окна
+    // in all Spaces | does not slide when they switch | allowed over another app's full-screen window
     const BEHAVIOR: usize = 1 << 0 | 1 << 4 | 1 << 8;
 
     let Some(win) = ns_window(w) else { return };
@@ -93,8 +93,8 @@ pub fn raise_overlay(w: &winit::window::Window) {
     }
 }
 
-/// Высота полосы с вырезом камеры на экране окна, в точках; 0 — выреза нет.
-/// Оверлей закрывает и эту полосу, поэтому подсказки нужно рисовать ниже неё.
+/// Height of the strip with the camera notch on the window's screen, in points; 0 means no notch.
+/// The overlay covers this strip too, so hints must be drawn below it.
 pub fn notch_height(w: &winit::window::Window) -> f32 {
     use objc2::{encode::{Encode, Encoding}, msg_send, runtime::AnyObject, sel};
 
@@ -116,7 +116,7 @@ pub fn notch_height(w: &winit::window::Window) -> f32 {
         if screen.is_null() {
             return 0.0;
         }
-        // safeAreaInsets появился в macOS 12
+        // safeAreaInsets appeared in macOS 12
         let known: bool = msg_send![screen, respondsToSelector: sel!(safeAreaInsets)];
         if !known {
             return 0.0;
@@ -126,16 +126,16 @@ pub fn notch_height(w: &winit::window::Window) -> f32 {
     }
 }
 
-/// Выдано ли разрешение «Запись экрана». Без него macOS не сообщает об ошибке,
-/// а отдаёт снимок без чужих окон — одни обои.
+/// Whether the "Screen Recording" permission is granted. Without it macOS reports no error
+/// and returns a screenshot without other apps' windows: just the wallpaper.
 pub fn screen_access() -> bool {
     unsafe { CGPreflightScreenCaptureAccess() }
 }
 
-/// Объясняет, зачем нужно разрешение, и открывает нужный раздел настроек.
+/// Explains why the permission is needed and opens the right settings section.
 pub fn ask_screen_access() {
     const OPEN: &str = "Открыть настройки";
-    // вызов заносит программу в список в настройках (и в первый раз показывает системный запрос)
+    // the call adds the app to the list in the settings (and shows the system prompt the first time)
     unsafe { CGRequestScreenCaptureAccess() };
     let answer = rfd::MessageDialog::new()
         .set_title("Нужно разрешение на запись экрана")
@@ -163,7 +163,7 @@ fn ns_window(w: &winit::window::Window) -> Option<*mut objc2::runtime::AnyObject
     (!win.is_null()).then_some(win)
 }
 
-/// Запись видео держится на системной записи в файл, а она появилась в macOS 15.
+/// Video recording relies on the system's recording to a file, which appeared in macOS 15.
 pub fn video_supported() -> bool {
     objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion >= 15
 }

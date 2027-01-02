@@ -1,5 +1,5 @@
-//! Запись видео (только Windows): кадры — Windows Graphics Capture,
-//! кодирование — системный H.264/AAC в MP4, звук — микрофон и то, что играет в колонках.
+//! Video recording (Windows only): frames come from Windows Graphics Capture,
+//! encoding is the system H.264/AAC into MP4, audio is the microphone plus whatever the speakers play.
 
 use std::{
     collections::VecDeque,
@@ -32,14 +32,14 @@ use windows_capture::{
 
 use crate::{config, overlay::Target};
 
-const RATE: u32 = 48_000; // звук в файле: 48 кГц, стерео, 16 бит
+const RATE: u32 = 48_000; // audio in the file: 48 kHz, stereo, 16 bit
 const FPS: u32 = 30;
 
 type BoxErr = Box<dyn Error + Send + Sync>;
 type Enc = Arc<Mutex<Option<VideoEncoder>>>;
 type Queue = Arc<Mutex<VecDeque<f32>>>;
 
-/// Получает кадры от системы и отдаёт их кодировщику.
+/// Receives frames from the system and passes them to the encoder.
 struct Handler(Enc);
 
 impl GraphicsCaptureApiHandler for Handler {
@@ -79,7 +79,7 @@ where
     Handler::start_free_threaded(settings).map_err(|e| e.to_string().into())
 }
 
-/// Пишет видео, пока не закроется stdin (так трей командует «стоп»). Возвращает путь к файлу.
+/// Records video until stdin is closed (that is how the tray says "stop"). Returns the file path.
 pub fn run(target: Target, mic: bool, sys: bool) -> Result<PathBuf, Box<dyn Error>> {
     let dir = config::folder();
     std::fs::create_dir_all(&dir)?;
@@ -101,7 +101,7 @@ pub fn run(target: Target, mic: bool, sys: bool) -> Result<PathBuf, Box<dyn Erro
         Target::Window(id) => (window(id).width()? as u32, window(id).height()? as u32),
         Target::Monitor(x, y) => (monitor(x, y).width()?, monitor(x, y).height()?),
     };
-    // H.264 требует чётных размеров
+    // H.264 requires even dimensions
     let (w, h) = ((w & !1).max(16), (h & !1).max(16));
 
     let audio = mic || sys;
@@ -143,11 +143,11 @@ pub fn run(target: Target, mic: bool, sys: bool) -> Result<PathBuf, Box<dyn Erro
     Ok(path)
 }
 
-/// Приводит звук одного устройства к 48 кГц стерео и складывает в очередь.
+/// Converts the audio of one device to 48 kHz stereo and puts it into a queue.
 struct Feed {
     q: Queue,
     ch: usize,
-    step: f64, // сколько входных отсчётов на один выходной
+    step: f64, // how many input samples per output sample
     pos: f64,
     prev: [f32; 2],
 }
@@ -161,7 +161,7 @@ impl Feed {
         }
         let at = |i: usize| [data[i * ch], data[i * ch + if ch > 1 { 1 } else { 0 }]];
         let mut q = self.q.lock().unwrap();
-        // линейная интерполяция; отсчёт -1 — последний из прошлой порции
+        // linear interpolation; sample -1 is the last one of the previous chunk
         while self.pos < (n - 1) as f64 {
             let i = self.pos.floor();
             let t = (self.pos - i) as f32;
@@ -173,7 +173,7 @@ impl Feed {
         }
         self.pos -= n as f64;
         self.prev = at(n - 1);
-        // если никто не забирает — не копим больше секунды
+        // if nobody is consuming, do not keep more than a second
         let extra = q.len().saturating_sub(RATE as usize * 2);
         q.drain(..extra);
     }
@@ -212,8 +212,8 @@ fn open(dev: &cpal::Device, cfg: cpal::SupportedStreamConfig) -> Option<(cpal::S
     Some((stream, q))
 }
 
-/// Сводит источники в одну дорожку. Темп задают часы, а не устройства:
-/// системный звук в тишине не присылает ничего, и тогда в файл идёт тишина.
+/// Mixes the sources into one track. The pace is set by the clock, not by the devices:
+/// system audio sends nothing while it is silent, and then silence goes into the file.
 fn mix(enc: Enc, stop: Arc<AtomicBool>, mic: bool, sys: bool) {
     let host = cpal::default_host();
     let mut sources = Vec::new();
@@ -223,14 +223,14 @@ fn mix(enc: Enc, stop: Arc<AtomicBool>, mic: bool, sys: bool) {
         }
     }
     if sys {
-        // входной поток на устройстве вывода = запись того, что оно играет
+        // an input stream on an output device = recording of what it plays
         if let Some(d) = host.default_output_device() {
             sources.extend(d.default_output_config().ok().and_then(|c| open(&d, c)));
         }
     }
     eprintln!("источников звука: {}", sources.len());
 
-    const LAG: u64 = RATE as u64 * 60 / 1000; // 60 мс запаса на неровную доставку
+    const LAG: u64 = RATE as u64 * 60 / 1000; // 60 ms of slack for uneven delivery
     let t0 = Instant::now();
     let mut sent = 0u64;
     while !stop.load(Ordering::Relaxed) {

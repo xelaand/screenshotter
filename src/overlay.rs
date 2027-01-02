@@ -21,48 +21,48 @@ enum Phase {
 
 struct Overlay {
     img: image::RgbaImage,
-    tiles: Vec<(egui::TextureHandle, Rect)>, // снимок плитками и место каждой в пикселях
+    tiles: Vec<(egui::TextureHandle, Rect)>, // the shot as tiles and each tile's place in pixels
     mon_pos: (i32, i32),
-    wins: Vec<(Rect, u32)>, // окна (рамка в пикселях снимка, id), верхние первыми
-    pick: Option<Arc<Mutex<Option<Target>>>>, // режим выбора цели для видео
-    quick: bool, // без пометок: выделил — и сразу в буфер
+    wins: Vec<(Rect, u32)>, // windows (bounds in shot pixels, id), topmost first
+    pick: Option<Arc<Mutex<Option<Target>>>>, // target-picking mode for video
+    quick: bool, // no marks: select — and straight to the clipboard
     phase: Phase,
     drag: Option<Pos2>,
     tool: Tool,
     marks: Vec<Mark>,
     frame_no: u32,
-    regions: crate::regions::Regions, // области внутри окон, найденные по снимку
-    level: usize, // на сколько шагов выделение под курсором крупнее самой мелкой области
-    level_base: Option<[usize; 4]>, // самая мелкая область, от которой отсчитан level
-    scroll: f32, // накопленная прокрутка колёсика
-    notch: f32, // высота полосы с вырезом камеры, в точках
-    test: Option<String>, // SHOT_TEST=файл: самопроверка без участия человека
-    finished: bool, // снимок уже сохранён, окно закрывается
-    shape: Option<(Rect, image::RgbaImage)>, // форма выбранного кликом окна и его рамка
+    regions: crate::regions::Regions, // regions inside windows, found from the shot
+    level: usize, // how many steps the selection under the cursor is larger than the smallest region
+    level_base: Option<[usize; 4]>, // the smallest region that level is counted from
+    scroll: f32, // accumulated mouse wheel scroll
+    notch: f32, // height of the strip with the camera notch, in points
+    test: Option<String>, // SHOT_TEST=file: self-test with no human involved
+    finished: bool, // the shot is already saved, the window is closing
+    shape: Option<(Rect, image::RgbaImage)>, // shape of the window picked by click and its bounds
 }
 
-/// Что записывать на видео: окно (его id) или экран (его левый верхний угол).
+/// What to record on video: a window (its id) or a screen (its top-left corner).
 #[derive(Clone, Copy, Debug)]
 pub enum Target {
     Window(u32),
     Monitor(i32, i32),
 }
 
-/// `pick = false` — снимок с редактором. `pick = true` — только выбор цели для видео.
+/// `pick = false` — a shot with the editor. `pick = true` — only picking the target for video.
 pub fn run(pick: bool) -> Result<Option<Target>, Box<dyn Error>> {
     #[cfg(target_os = "macos")]
     if !crate::mac::screen_access() {
         crate::mac::ask_screen_access();
         return Ok(None);
     }
-    // Экран снимаем до создания окна: так оверлей точно не попадёт в кадр.
+    // Capture the screen before creating the window: this way the overlay surely won't get into the frame.
     let shot = grab()?;
     let picked = Arc::new(Mutex::new(None));
     let pick2 = pick.then(|| picked.clone());
     let vb = egui::ViewportBuilder::default()
         .with_decorations(false)
         .with_taskbar(false);
-    // На macOS — обычное окно размером с экран (см. mac::raise_overlay).
+    // On macOS — a regular window the size of the screen (see mac::raise_overlay).
     #[cfg(target_os = "macos")]
     let vb = vb
         .with_position([shot.mon_pos.0 as f32, shot.mon_pos.1 as f32])
@@ -83,8 +83,8 @@ pub fn run(pick: bool) -> Result<Option<Target>, Box<dyn Error>> {
     Ok(picked.lock().unwrap().take())
 }
 
-/// На macOS окна программы не должны заводить ей значок в Dock.
-/// `activate` — становиться ли активной программой при запуске.
+/// On macOS the program's windows must not give it a Dock icon.
+/// `activate` — whether to become the active program on launch.
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 fn no_dock(activate: bool) -> Option<eframe::EventLoopBuilderHook> {
     #[cfg(target_os = "macos")]
@@ -108,7 +108,7 @@ fn cursor_pos() -> (i32, i32) {
     };
     let mut p = POINT { x: 0, y: 0 };
     unsafe {
-        // без этого координаты на экранах с масштабом приходят «виртуальные»
+        // without this, coordinates on scaled screens come in as "virtual" ones
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         GetCursorPos(&mut p);
     }
@@ -129,11 +129,11 @@ struct Shot {
     img: image::RgbaImage,
     mon_pos: (i32, i32),
     #[cfg(target_os = "macos")]
-    mon_size: [f32; 2], // в тех же единицах, что mon_pos
+    mon_size: [f32; 2], // in the same units as mon_pos
     wins: Vec<(Rect, u32)>,
 }
 
-/// Снимает экран, на котором сейчас курсор, и запоминает рамки окон на нём.
+/// Captures the screen the cursor is on now and remembers the bounds of the windows on it.
 fn grab() -> Result<Shot, Box<dyn Error>> {
     let (cx, cy) = cursor_pos();
     let mon = match xcap::Monitor::from_point(cx, cy) {
@@ -145,7 +145,7 @@ fn grab() -> Result<Shot, Box<dyn Error>> {
     };
     let img = mon.capture_image()?;
     let (mx, my) = (mon.x()?, mon.y()?);
-    // На macOS окна заданы в логических точках, снимок — в пикселях.
+    // On macOS windows are given in logical points, the shot — in pixels.
     let k = if cfg!(target_os = "macos") {
         mon.scale_factor()?
     } else {
@@ -184,7 +184,7 @@ fn grab() -> Result<Shot, Box<dyn Error>> {
 impl Overlay {
     fn new(cc: &eframe::CreationContext<'_>, shot: Shot, pick: Option<Arc<Mutex<Option<Target>>>>) -> Self {
         let Shot { img, mon_pos, wins, .. } = shot;
-        // Видеокарта может не принять текстуру во весь экран — режем на плитки.
+        // The GPU may not accept a full-screen texture — cut it into tiles.
         let max = cc.egui_ctx.input(|i| i.max_texture_side).min(2048) as u32;
         let mut tiles = Vec::new();
         for ty in (0..img.height()).step_by(max as usize) {
@@ -223,9 +223,9 @@ impl Overlay {
         }
     }
 
-    /// Запоминает форму окна, выбранного кликом. У окон macOS скруглённые углы,
-    /// и в прямоугольной вырезке в них виден фон. Окно система отдаёт отдельной
-    /// картинкой с прозрачными углами — от неё берём только прозрачность.
+    /// Remembers the shape of the window picked by click. macOS windows have rounded corners,
+    /// and in a rectangular crop the background shows in them. The system returns the window as
+    /// a separate image with transparent corners — from it we take only the transparency.
     fn pick_window(&mut self, hover: Option<(Rect, Option<u32>)>) {
         self.shape = None;
         #[cfg(target_os = "macos")]
@@ -241,7 +241,7 @@ impl Overlay {
         let _ = hover;
     }
 
-    /// Вырезает область, наносит пометки, кладёт в буфер и в файл.
+    /// Crops the region, applies the marks, puts it on the clipboard and into a file.
     fn finish(&self, sel: Rect, k: f32) -> Result<PathBuf, Box<dyn Error>> {
         let (iw, ih) = (self.img.width(), self.img.height());
         let x0 = ((sel.min.x * k).round().max(0.0) as u32).min(iw - 1);
@@ -249,7 +249,7 @@ impl Overlay {
         let w = ((sel.width() * k).round() as u32).clamp(1, iw - x0);
         let h = ((sel.height() * k).round() as u32).clamp(1, ih - y0);
         let mut out = image::imageops::crop_imm(&self.img, x0, y0, w, h).to_image();
-        // окно, выбранное кликом, — без фона в скруглённых углах
+        // a window picked by click — without the background in the rounded corners
         if let Some((_, shape)) = self.shape.as_ref().filter(|(r, _)| *r == sel) {
             cut_shape(&mut out, shape);
         }
@@ -266,7 +266,7 @@ impl Overlay {
     }
 }
 
-/// Затемняет всё, кроме `hole`, и обводит его.
+/// Dims everything except `hole` and outlines it.
 fn dim_around(p: &egui::Painter, screen: Rect, hole: Rect) {
     let dark = Color32::from_black_alpha(120);
     for r in [
@@ -285,7 +285,7 @@ impl eframe::App for Overlay {
         let ctx = ui.ctx().clone();
         self.frame_no += 1;
 
-        // Первый кадр: переезжаем на экран, который сняли, и берём фокус.
+        // First frame: move to the screen we captured and take focus.
         if self.frame_no == 1 {
             #[cfg(target_os = "macos")]
             if let Some(w) = frame.winit_window() {
@@ -311,7 +311,7 @@ impl eframe::App for Overlay {
         }
 
         let screen = ctx.content_rect();
-        let k = self.img.width() as f32 / screen.width(); // пикселей снимка на точку
+        let k = self.img.width() as f32 / screen.width(); // shot pixels per point
         let painter = ui.painter().clone();
         for (tex, px) in &self.tiles {
             painter.image(
@@ -338,7 +338,7 @@ impl eframe::App for Overlay {
         match self.phase {
             Phase::Select => {
                 ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
-                // окно под курсором, иначе весь экран
+                // the window under the cursor, otherwise the whole screen
                 let hover = ptr.map(|p| {
                     self.wins
                         .iter()
@@ -346,7 +346,7 @@ impl eframe::App for Overlay {
                         .map_or((screen, None), |(r, id)| (Rect::from_min_max(r.min / k, r.max / k), Some(*id)))
                 });
                 if let Some(pick) = &self.pick {
-                    // Видео: только окно или экран, без произвольной области.
+                    // Video: only a window or a screen, no arbitrary region.
                     if let Some((hole, _)) = hover {
                         dim_around(&painter, screen, hole);
                     }
@@ -363,8 +363,8 @@ impl eframe::App for Overlay {
                         close = true;
                     }
                 } else {
-                    // Внутри окна ищем области по снимку. Под курсором — самая мелкая,
-                    // колёсико или стрелки вверх/вниз ведут к более крупным и обратно к окну.
+                    // Inside the window we look for regions in the shot. Under the cursor — the smallest one,
+                    // the wheel or the up/down arrows lead to larger ones and back to the window.
                     let hover = hover.map(|(win, id)| {
                         let p = ptr.unwrap_or_default();
                         let found = self.regions.around(p.x * k, p.y * k, k);
@@ -467,13 +467,13 @@ impl eframe::App for Overlay {
                     self.marks.pop();
                 }
                 if resp.secondary_clicked() {
-                    // правый клик — выделить заново
+                    // right click — select again
                     self.marks.clear();
                     self.phase = Phase::Select;
                     self.shape = None;
                 }
 
-                // Панель: под выделением, если не влезает — над ним, иначе внутри.
+                // Toolbar: below the selection, if it doesn't fit — above it, otherwise inside.
                 let y = if sel.bottom() + 48.0 < screen.bottom() {
                     sel.bottom() + 8.0
                 } else if sel.top() - 48.0 > screen.top() {
@@ -509,10 +509,10 @@ impl eframe::App for Overlay {
             }
         }
 
-        // Самопроверка: выделяем область, ставим пометки, сохраняем вид оверлея и результат.
+        // Self-test: select a region, place marks, save the overlay's look and the result.
         if let Some(path) = self.test.clone().filter(|_| !self.finished) {
             ctx.request_repaint();
-            // SHOT_TEST_WIN — вместо области берём верхнее окно, как по клику
+            // SHOT_TEST_WIN — instead of a region take the topmost window, as if by click
             if self.frame_no == 20 && std::env::var("SHOT_TEST_WIN").is_ok() {
                 let top = self.wins.first().map(|(r, id)| (Rect::from_min_max(r.min / k, r.max / k), Some(*id)));
                 self.pick_window(top);
@@ -528,7 +528,7 @@ impl eframe::App for Overlay {
                     self.marks.push(Mark { tool, a, b });
                 }
             }
-            // просим на каждом кадре, пока не придёт: запрос теряется, если кадр не нарисовался
+            // ask on every frame until it arrives: the request is lost if the frame wasn't drawn
             if self.frame_no >= 30 {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
             }
@@ -561,13 +561,13 @@ impl eframe::App for Overlay {
 
         if let Some(sel) = done.filter(|_| !self.finished) {
             self.finished = true;
-            // Сначала прячем оверлей, потом пишем файл — так отклик мгновенный.
+            // First hide the overlay, then write the file — this way the response is instant.
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             match self.finish(sel, k) {
                 Ok(p) => {
                     eprintln!("сохранено: {}", p.display());
                     if self.quick && self.test.is_none() {
-                        // оповещение — отдельным процессом: этот сейчас закроется
+                        // the toast — as a separate process: this one is about to close
                         let _ = std::env::current_exe()
                             .and_then(|exe| std::process::Command::new(exe).arg("toast").spawn());
                     }
@@ -587,7 +587,7 @@ impl eframe::App for Overlay {
     }
 }
 
-/// Короткое оповещение внизу экрана: показывается секунду и исчезает само.
+/// A short toast at the bottom of the screen: shown for a second and disappears by itself.
 pub fn toast(text: String) -> Result<(), Box<dyn Error>> {
     #[allow(non_snake_case)]
     let SIZE = [60.0 + 9.5 * text.chars().count() as f32, 44.0];
@@ -596,11 +596,11 @@ pub fn toast(text: String) -> Result<(), Box<dyn Error>> {
         .with_decorations(false)
         .with_always_on_top()
         .with_taskbar(false)
-        .with_active(false) // не отбираем фокус у окна, в котором человек работает
+        .with_active(false) // don't take focus from the window the person is working in
         .with_resizable(false)
         .with_inner_size(SIZE);
     if let Ok(m) = xcap::Monitor::from_point(cx, cy) {
-        // xcap на macOS отдаёт экран уже в логических точках, на Windows — в пикселях
+        // xcap on macOS returns the screen already in logical points, on Windows — in pixels
         let s = if cfg!(target_os = "macos") { 1.0 } else { m.scale_factor()? };
         let (x, y, w, h) = (m.x()? as f32, m.y()? as f32, m.width()? as f32, m.height()? as f32);
         vb = vb.with_position([(x + w / 2.0) / s - SIZE[0] / 2.0, (y + h) / s - SIZE[1] - 90.0]);
@@ -618,7 +618,7 @@ pub fn toast(text: String) -> Result<(), Box<dyn Error>> {
                 egui::FontId::proportional(16.0),
                 Color32::WHITE,
             );
-            // длинный текст держим дольше
+            // keep long text up longer
             if self.0.elapsed().as_millis() > 800 + 40 * self.1.chars().count() as u128 {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -629,7 +629,7 @@ pub fn toast(text: String) -> Result<(), Box<dyn Error>> {
         "screenshotter",
         eframe::NativeOptions {
             viewport: vb,
-            event_loop_builder: no_dock(false), // не отбираем клавиатуру у чужого окна
+            event_loop_builder: no_dock(false), // don't take the keyboard from another program's window
             ..Default::default()
         },
         Box::new(move |_| Ok(Box::new(Toast(std::time::Instant::now(), text)))),
@@ -637,12 +637,12 @@ pub fn toast(text: String) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Цифра отсчёта перед записью видео: 5, 4, 3, 2, 1 — по секунде каждая, потом `None`.
+/// The countdown digit before video recording: 5, 4, 3, 2, 1 — a second each, then `None`.
 fn countdown_digit(elapsed_ms: u128) -> Option<u32> {
     (elapsed_ms < 5000).then(|| 5 - (elapsed_ms / 1000) as u32)
 }
 
-/// Отсчёт перед записью видео: окошко с цифрой по центру экрана, закрывается само.
+/// The countdown before video recording: a small window with a digit in the center of the screen, closes by itself.
 pub fn countdown() -> Result<(), Box<dyn Error>> {
     const SIZE: [f32; 2] = [120.0, 120.0];
     let (cx, cy) = cursor_pos();
@@ -650,13 +650,13 @@ pub fn countdown() -> Result<(), Box<dyn Error>> {
         .with_decorations(false)
         .with_always_on_top()
         .with_taskbar(false)
-        .with_active(false) // человек в это время убирает лишнее с экрана — фокус не трогаем
+        .with_active(false) // meanwhile the person is clearing clutter off the screen — leave focus alone
         .with_resizable(false)
         .with_inner_size(SIZE);
-    // Не узнали размеры экрана — окно встанет куда придётся, но отсчёт всё равно пройдёт.
+    // Couldn't get the screen size — the window will land wherever, but the countdown will still run.
     let center = || -> Result<[f32; 2], Box<dyn Error>> {
         let m = xcap::Monitor::from_point(cx, cy)?;
-        // xcap на macOS отдаёт экран уже в логических точках, на Windows — в пикселях
+        // xcap on macOS returns the screen already in logical points, on Windows — in pixels
         let s = if cfg!(target_os = "macos") { 1.0 } else { m.scale_factor()? };
         let (x, y, w, h) = (m.x()? as f32, m.y()? as f32, m.width()? as f32, m.height()? as f32);
         Ok([(x + w / 2.0) / s - SIZE[0] / 2.0, (y + h / 2.0) / s - SIZE[1] / 2.0])
@@ -697,14 +697,14 @@ pub fn countdown() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Делает прозрачным всё, что лежит за пределами окна в `shape`. Форма другого размера
-/// (окно частично за краем экрана) не применяется.
+/// Makes transparent everything that lies outside the window in `shape`. A shape of a different size
+/// (the window is partly off the screen edge) is not applied.
 fn cut_shape(out: &mut image::RgbaImage, shape: &image::RgbaImage) {
     if out.dimensions() != shape.dimensions() {
         return;
     }
-    // Система отдаёт окно вместе с его тенью: в углах она слабая, но не нулевая.
-    // Поэтому режем по порогу, а не переносим прозрачность как есть.
+    // The system returns the window together with its shadow: in the corners it is faint but not zero.
+    // So we cut by a threshold instead of copying the transparency as is.
     for (o, s) in out.pixels_mut().zip(shape.pixels()) {
         if s.0[3] < 128 {
             o.0[3] = 0;
@@ -730,7 +730,7 @@ mod tests {
     fn cut_shape_makes_pixels_outside_window_transparent() {
         let mut out = RgbaImage::from_pixel(2, 1, Rgba([10, 20, 30, 255]));
         let mut shape = RgbaImage::from_pixel(2, 1, Rgba([0, 0, 0, 255]));
-        shape.put_pixel(0, 0, Rgba([0, 0, 0, 0])); // угол окна
+        shape.put_pixel(0, 0, Rgba([0, 0, 0, 0])); // window corner
         cut_shape(&mut out, &shape);
         assert_eq!(out.get_pixel(0, 0).0, [10, 20, 30, 0]);
         assert_eq!(out.get_pixel(1, 0).0, [10, 20, 30, 255]);
@@ -740,8 +740,8 @@ mod tests {
     fn cut_shape_treats_faint_shadow_as_outside_and_translucent_body_as_inside() {
         let mut out = RgbaImage::from_pixel(2, 1, Rgba([10, 20, 30, 255]));
         let mut shape = RgbaImage::new(2, 1);
-        shape.put_pixel(0, 0, Rgba([0, 0, 0, 33])); // тень окна в углу
-        shape.put_pixel(1, 0, Rgba([0, 0, 0, 200])); // полупрозрачное окно
+        shape.put_pixel(0, 0, Rgba([0, 0, 0, 33])); // window shadow in the corner
+        shape.put_pixel(1, 0, Rgba([0, 0, 0, 200])); // translucent window
         cut_shape(&mut out, &shape);
         assert_eq!(out.get_pixel(0, 0).0[3], 0);
         assert_eq!(out.get_pixel(1, 0).0[3], 255);

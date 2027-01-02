@@ -1,4 +1,4 @@
-//! Обновление с GitHub. Сеть — через системный `curl`, чтобы не тащить HTTP-библиотеку.
+//! Updating from GitHub. Networking goes through the system `curl`, so as not to pull in an HTTP library.
 
 use std::{io, process::Command};
 
@@ -9,15 +9,15 @@ fn curl() -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: без мелькающей консоли
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no flashing console
     }
     c.args(["-sfL", "-H", "User-Agent: screenshotter"]);
     c
 }
 
-/// Приложение, из которого запущен этот файл, если его можно заменить на месте.
-/// Копию на образе диска и временную копию, в которую macOS переносит программу,
-/// запущенную прямо из «Загрузок», не трогаем.
+/// The app this binary is run from, if it can be replaced in place.
+/// A copy on a disk image and the temporary copy macOS moves a program into when it is
+/// launched straight from Downloads are left alone.
 #[cfg(target_os = "macos")]
 fn bundle_of(exe: &std::path::Path) -> Option<std::path::PathBuf> {
     let app = exe.parent().filter(|d| d.ends_with("Contents/MacOS"))?.parent()?.parent()?;
@@ -25,13 +25,13 @@ fn bundle_of(exe: &std::path::Path) -> Option<std::path::PathBuf> {
     (fixed && app.extension().is_some_and(|e| e == "app")).then(|| app.to_path_buf())
 }
 
-/// Обновляем только установленную копию: приложение в постоянной папке.
+/// We update only an installed copy: an app in a permanent folder.
 #[cfg(target_os = "macos")]
 pub fn installed() -> bool {
     std::env::current_exe().is_ok_and(|exe| bundle_of(&exe).is_some())
 }
 
-/// Обновляем только установленную копию: рядом с ней лежит деинсталлятор.
+/// We update only an installed copy: the uninstaller sits next to it.
 #[cfg(not(target_os = "macos"))]
 pub fn installed() -> bool {
     std::env::current_exe()
@@ -44,7 +44,7 @@ fn parse(v: &str) -> Vec<u32> {
     v.split('.').map(|p| p.parse().unwrap_or(0)).collect()
 }
 
-/// Версия последнего релиза, если она новее текущей.
+/// The version of the latest release, if it is newer than the current one.
 pub fn newer() -> Option<String> {
     let out = curl()
         .args(["-m", "15"])
@@ -59,8 +59,8 @@ pub fn newer() -> Option<String> {
     (parse(ver) > parse(env!("CARGO_PKG_VERSION"))).then(|| ver.to_string())
 }
 
-/// Скачивает образ диска последнего релиза, заменяет приложение на месте и запускает новую версию.
-/// Вызывающий после этого завершает программу.
+/// Downloads the disk image of the latest release, replaces the app in place and launches the new version.
+/// The caller then exits the program.
 #[cfg(target_os = "macos")]
 pub fn install() -> io::Result<()> {
     let run = |cmd: &mut Command, what: &str| match cmd.output() {
@@ -82,8 +82,8 @@ pub fn install() -> io::Result<()> {
         "не удалось скачать обновление",
     )?;
 
-    // Новую версию кладём рядом со старой, а не сразу на её место:
-    // если что-то пойдёт не так, рабочая программа останется нетронутой.
+    // We put the new version next to the old one, not straight in its place:
+    // if something goes wrong, the working program stays untouched.
     let (new, old) = (app.with_extension("app.new"), app.with_extension("app.old"));
     let _ = std::fs::remove_dir_all(&new);
     run(
@@ -106,18 +106,18 @@ pub fn install() -> io::Result<()> {
     let _ = std::fs::remove_dir_all(&old);
     std::fs::rename(&app, &old)?;
     if let Err(e) = std::fs::rename(&new, &app) {
-        let _ = std::fs::rename(&old, &app); // возвращаем старую на место
+        let _ = std::fs::rename(&old, &app); // put the old one back
         return Err(e);
     }
     let _ = std::fs::remove_dir_all(&old);
 
-    // запускаем новую версию чуть позже, когда эта уже закроется
+    // launch the new version a bit later, once this one has closed
     Command::new("sh").args(["-c", "sleep 1; open \"$0\""]).arg(&app).spawn()?;
     Ok(())
 }
 
-/// Скачивает установщик последнего релиза и запускает его без вопросов.
-/// Установщик сам закроет программу и запустит новую версию.
+/// Downloads the installer of the latest release and runs it without asking.
+/// The installer itself closes the program and launches the new version.
 #[cfg(not(target_os = "macos"))]
 pub fn install() -> io::Result<()> {
     let setup = std::env::temp_dir().join("screenshotter-setup.exe");

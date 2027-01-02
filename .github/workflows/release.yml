@@ -1,5 +1,5 @@
-# Тег вида v0.1.0 -> релиз с установщиком и отдельным exe для Windows,
-# затем к нему добавляется Screenshotter.dmg для macOS.
+# A tag like v0.1.0 -> a release with the installer and a standalone exe for Windows,
+# then Screenshotter.dmg for macOS is added to it.
 name: release
 
 on:
@@ -15,20 +15,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Тег совпадает с версией в Cargo.toml
+      - name: Tag matches the version in Cargo.toml
         shell: bash
         run: |
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           if [ "v$v" != "$GITHUB_REF_NAME" ]; then
-            echo "Тег $GITHUB_REF_NAME, а в Cargo.toml версия $v"
+            echo "The tag is $GITHUB_REF_NAME, but the version in Cargo.toml is $v"
             exit 1
           fi
           echo "VERSION=$v" >> "$GITHUB_ENV"
 
-      - name: Сборка
+      - name: Build
         run: cargo build --release --locked
 
-      - name: Установщик
+      - name: Installer
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -44,7 +44,7 @@ jobs:
             dist/screenshotter-setup.exe
             target/release/screenshotter.exe
 
-  # Релиз создаётся из файлов Windows: от них зависит обновление из меню программы.
+  # The release is created from the Windows files: updating from the app menu depends on them.
   release:
     needs: windows
     runs-on: ubuntu-latest
@@ -54,10 +54,10 @@ jobs:
           name: windows
           path: out
 
-      - name: Релиз
+      - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        # имена файлов не менять: по ним программа скачивает обновление
+        # do not rename these files: the app downloads the update by these names
         run: |
           gh release create "$GITHUB_REF_NAME" \
             out/dist/screenshotter-setup.exe \
@@ -65,19 +65,19 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" --generate-notes
 
-  # Сборка для macOS добавляется к готовому релизу; если она упадёт, релиз Windows останется.
+  # The macOS build is added to the finished release; if it fails, the Windows release stays.
   macos:
     needs: release
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Сборка для Apple Silicon и Intel
+      - name: Build for Apple Silicon and Intel
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           scripts/bundle-macos.sh --universal --dmg
 
-      - name: Файл в релиз
+      - name: Upload the file to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" dist/Screenshotter.dmg

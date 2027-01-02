@@ -1,5 +1,5 @@
-﻿; Установщик Screenshotter (Inno Setup 6).
-; Сборка: cargo build --release, затем ISCC /DAppVersion=0.1.0 installer\screenshotter.iss
+﻿; Screenshotter installer (Inno Setup 6).
+; Build: cargo build --release, then ISCC /DAppVersion=0.1.0 installer\screenshotter.iss
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -11,7 +11,7 @@ AppName=Screenshotter
 AppVersion={#AppVersion}
 AppPublisher=Drachev Alexey
 AppPublisherURL=https://github.com/xelaand/screenshotter
-; только для текущего пользователя, без прав администратора
+; for the current user only, without administrator rights
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\Screenshotter
 DisableProgramGroupPage=yes
@@ -24,7 +24,7 @@ UninstallDisplayIcon={app}\screenshotter.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-; работающую программу закрываем сами (см. PrepareToInstall)
+; we close the running app ourselves (see PrepareToInstall)
 CloseApplications=no
 
 [Languages]
@@ -44,14 +44,14 @@ Name: "{autoprograms}\Screenshotter"; Filename: "{app}\screenshotter.exe"
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Screenshotter"; ValueData: """{app}\screenshotter.exe"""; Tasks: autostart; Flags: uninsdeletevalue
 
 [Run]
-; без skipifsilent: при тихом обновлении новая версия запускается сама
+; no skipifsilent: on a silent update the new version starts by itself
 Filename: "{app}\screenshotter.exe"; Description: "Запустить Screenshotter"; Flags: nowait postinstall
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM screenshotter.exe"; Flags: runhidden; RunOnceId: "StopApp"
 
 [Code]
-// Закрываем работающую программу, иначе её файл не заменить.
+// Close the running app, otherwise its file cannot be replaced.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;

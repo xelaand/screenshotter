@@ -1,4 +1,4 @@
-// Что лежит в папке снимков: картинки и видео, новые первыми.
+// What is in the screenshots folder: images and videos, newest first.
 
 use std::{
     path::{Path, PathBuf},
@@ -13,7 +13,7 @@ pub struct Entry {
     pub video: bool,
 }
 
-/// Картинки `png` и видео `mp4` прямо в папке, без подпапок; новые первыми.
+/// `png` images and `mp4` videos directly in the folder, without subfolders; newest first.
 pub fn list(dir: &Path) -> Vec<Entry> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out: Vec<Entry> = rd
@@ -39,10 +39,10 @@ pub fn list(dir: &Path) -> Vec<Entry> {
     out
 }
 
-/// Пишет снимок новым файлом `shot_<время>.png` в `dir` (папка создаётся).
-/// Существующий файл не затирает: имя занято — дописывает `_2`, `_3`…
-/// Файл создаётся с запретом на перезапись, так что два сохранения в одну секунду
-/// — из прицела и из просмотрщика — получают разные имена.
+/// Writes the screenshot as a new file `shot_<time>.png` in `dir` (the folder is created).
+/// Does not overwrite an existing file: if the name is taken, it appends `_2`, `_3`…
+/// The file is created with overwriting forbidden, so two saves within the same second
+/// (from the crosshair overlay and from the viewer) get different names.
 pub fn save_png(
     img: &image::RgbaImage,
     dir: &Path,
@@ -64,7 +64,7 @@ pub fn save_png(
     Ok(path)
 }
 
-/// Размер файла по-человечески: «512 Б», «340 КБ», «1,2 МБ».
+/// Human-readable file size: "512 Б", "340 КБ", "1,2 МБ".
 pub fn human_size(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} Б")
@@ -81,7 +81,7 @@ pub(crate) mod tests {
     use chrono::TimeZone;
     use std::time::{Duration, SystemTime};
 
-    /// Пустая временная папка под один тест.
+    /// An empty temporary folder for a single test.
     pub fn tmp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("shot-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -129,7 +129,7 @@ pub(crate) mod tests {
 
     #[test]
     fn save_png_never_reuses_existing_name() {
-        let dir = tmp("fresh").join("new-folder"); // папки ещё нет — создаётся
+        let dir = tmp("fresh").join("new-folder"); // the folder does not exist yet, so it gets created
         let now = chrono::Local.with_ymd_and_hms(2027, 1, 2, 14, 3, 12).unwrap();
         let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255]));
         let names: Vec<_> = (0..3).map(|_| save_png(&img, &dir, now).unwrap()).collect();

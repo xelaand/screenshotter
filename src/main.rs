@@ -17,9 +17,9 @@ mod tray;
 mod update;
 mod viewer;
 
-// Без аргументов — значок в трее. Трей запускает сам себя с аргументом:
-// `capture` — один снимок, `video` — выбор цели и запись до закрытия stdin,
-// `view` — окно просмотра папки снимков, `countdown` — отсчёт перед записью, `toast` — короткое оповещение, `update` — поставить последний релиз.
+// No arguments — the tray icon. The tray launches itself with an argument:
+// `capture` — a single shot, `video` — picking the target and recording until stdin is closed,
+// `view` — the viewer window for the screenshots folder, `countdown` — the countdown before recording, `toast` — a short toast, `update` — install the latest release.
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("capture") => {
@@ -40,7 +40,7 @@ fn main() {
         Some("countdown") => {
             let _ = overlay::countdown();
         }
-        // обновление сразу, без меню: то же, что пункт «Обновить до …»
+        // update right away, without the menu: the same as the "Update to …" item
         Some("update") => {
             if let Err(e) = update::install() {
                 eprintln!("{e}");
@@ -52,9 +52,9 @@ fn main() {
 
 #[cfg(any(windows, target_os = "macos"))]
 fn video() {
-    // SHOT_TEST — самопроверка: пишем весь экран без вопросов.
+    // SHOT_TEST — self-test: record the whole screen without asking.
     let target = if std::env::var("SHOT_TEST").is_ok() {
-        // SHOT_TEST_WIN=номер окна — пишем это окно
+        // SHOT_TEST_WIN=window id — record that window
         match std::env::var("SHOT_TEST_WIN").ok().and_then(|id| id.parse().ok()) {
             Some(id) => overlay::Target::Window(id),
             None => overlay::Target::Monitor(0, 0),
@@ -68,16 +68,16 @@ fn video() {
     if std::env::var("SHOT_TEST").is_err() && !wait_countdown() {
         return;
     }
-    // даём окну отсчёта исчезнуть с экрана
+    // let the countdown window disappear from the screen
     std::thread::sleep(std::time::Duration::from_millis(200));
-    // «стоп» сразу после последней цифры — тоже отмена, а не запись в долю секунды
+    // a "stop" right after the last digit is also a cancel, not a split-second recording
     if CANCELLED.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     match record::run(target, config::flag("mic"), config::flag("sys")) {
         Ok(path) => {
             eprintln!("сохранено: {}", path.display());
-            // показываем файл в папке
+            // show the file in its folder
             #[cfg(windows)]
             let _ = {
                 use std::os::windows::process::CommandExt;
@@ -96,8 +96,8 @@ fn video() {
     }
 }
 
-/// Параметр explorer «показать файл в папке». Путь в кавычках: без них запятая
-/// в пути режет его на части, и открывается не та папка.
+/// The explorer argument "show the file in its folder". The path is quoted: without quotes a comma
+/// in the path splits it into parts, and the wrong folder opens.
 #[cfg(windows)]
 fn select_arg(path: &std::path::Path) -> String {
     format!("/select,\"{}\"", path.display())
@@ -112,12 +112,12 @@ mod tests {
     }
 }
 
-/// Трей закрыл stdin, пока запись ещё не началась.
+/// The tray closed stdin before the recording had started.
 #[cfg(any(windows, target_os = "macos"))]
 static CANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Показывает отсчёт перед записью и ждёт его конца. `false` — запись отменили:
-/// трей закрыл stdin, не дожидаясь нуля.
+/// Shows the countdown before recording and waits for it to end. `false` — the recording was cancelled:
+/// the tray closed stdin without waiting for zero.
 #[cfg(any(windows, target_os = "macos"))]
 fn wait_countdown() -> bool {
     use std::sync::atomic::Ordering;
@@ -127,7 +127,7 @@ fn wait_countdown() -> bool {
             .stdin(std::process::Stdio::null())
             .spawn()
     });
-    // отсчёт не запустился — пишем сразу, видео важнее
+    // the countdown didn't start — record right away, the video matters more
     let Ok(mut child) = child else { return true };
     std::thread::spawn(|| {
         let _ = std::io::stdin().read_line(&mut String::new());
